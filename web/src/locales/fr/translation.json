@@ -1,4 +1,5 @@
 {
+  "Torrents": "Torrents",
   "About": "À propos",
   "Actions": "Actions",
   "Add": "Ajouter",
@@ -196,6 +197,11 @@
   "PIP": "Image dans l'image",
   "Play": "Lire",
   "Playlist": "Liste de lecture",
+  "AllFiles": "Tous les fichiers",
+  "ExpandAll": "Tout développer",
+  "CollapseAll": "Tout réduire",
+  "CopyName": "Copier le nom",
+  "CopyPath": "Copier le chemin",
   "Preload": "Préchargement",
   "ProjectSource": "GitHub du projet",
   "PWAGuide": {
@@ -321,6 +327,8 @@
     "UseVLC": "Demander d'ouvrir la vidéo dans VLC",
     "UseVLCDesktopHintPrefix": "Sur PC nécessite",
     "UseVLCHint": "Ajouter un bouton de lecteur VLC à la liste de contenu du torrent",
+    "TrackTimecode": "Suivre le timecode",
+    "TrackTimecodeHint": "Enregistrer la position de lecture (timecode) dans l'historique pour reprendre la lecture dans des clients comme Lampa",
     "ViewedHistoryStorage": "Stockage de l'historique des vues :",
     "ViewedStorageHint": "Choisissez où stocker l'historique des vues"
   },
@@ -381,7 +389,8 @@
     "SortDescending": "Trier par ordre décroissant",
     "Test": "Tester",
     "TorrentAddedSuccessfully": "Torrent ajouté avec succès",
-    "TorznabHostURL": "URL de l'hôte Torznab"
+    "TorznabHostURL": "URL de l'hôte Torznab",
+    "TorznabHostURLHint": "URL de base Torznab. Un /api final est facultatif — TorrServer l'ajoute s'il est absent."
   },
   "Tracker": "Tracker",
   "TurnOff": "Éteindre",

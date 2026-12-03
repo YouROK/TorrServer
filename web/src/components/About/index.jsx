@@ -118,6 +118,15 @@ export default function AboutDialog() {
                 <LinkComponent name='Renat Sharipov' link='https://github.com/SHAREN' />
                 <LinkComponent name='Artem' link='https://github.com/DrachenClon22' />
                 <LinkComponent name='Nicholas Velten' link='https://github.com/nfvelten' />
+                <LinkComponent name='Struchkov Mark' link='https://github.com/uPagge' />
+                <LinkComponent name='Alexander' link='https://github.com/LuckyRu' />
+                <LinkComponent name='Mikhail' link='https://github.com/ManSio' />
+                <LinkComponent name='Vladis.Shkarubov' link='https://github.com/vladikshkwok' />
+                <LinkComponent name='Jay Hemnani' link='https://github.com/jayhemnani9910' />
+                <LinkComponent name='Artem Draft' link='https://github.com/Drafteed' />
+                <LinkComponent name='LLlnak' link='https://github.com/LLlnak' />
+                <LinkComponent name='Matt Van Horn' link='https://github.com/mvanhorn' />
+                <LinkComponent name='BL4DCP' link='https://github.com/BL4DCP' />
               </div>
             </Section>
           </div>

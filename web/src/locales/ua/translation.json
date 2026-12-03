@@ -1,4 +1,5 @@
 {
+  "Torrents": "Торенти",
   "About": "Про сервер",
   "Actions": "Дії",
   "Add": "Додати",
@@ -202,6 +203,11 @@
   "PIP": "Картинка в картинці",
   "Play": "Відтворити",
   "Playlist": "Плейлист",
+  "AllFiles": "Усі файли",
+  "ExpandAll": "Розгорнути все",
+  "CollapseAll": "Згорнути все",
+  "CopyName": "Копіювати назву",
+  "CopyPath": "Копіювати шлях",
   "Preload": "Передзав.",
   "ProjectSource": "Сайт проекту",
   "PWAGuide": {
@@ -327,6 +333,8 @@
     "UseVLC": "Пропонувати відкрити відео у VLC",
     "UseVLCDesktopHintPrefix": "На ПК потрібен",
     "UseVLCHint": "Додати кнопку програвача VLC до списку торрент-контенту",
+    "TrackTimecode": "Відстежувати таймкод",
+    "TrackTimecodeHint": "Зберігати позицію відтворення (таймкод) в історії переглядів для продовження перегляду в Lampa та інших клієнтах",
     "ViewedHistoryStorage": "Збереження історії переглядів:",
     "ViewedStorageHint": "Виберіть місце збереження історії переглядів серій"
   },
@@ -387,7 +395,8 @@
     "SortDescending": "За спаданням",
     "Test": "Тест",
     "TorrentAddedSuccessfully": "Торрент успішно додано",
-    "TorznabHostURL": "URL хосту Torznab"
+    "TorznabHostURL": "URL хосту Torznab",
+    "TorznabHostURLHint": "Базовий URL Torznab. Завершальний /api необов'язковий — TorrServer додасть його сам, якщо його немає."
   },
   "Tracker": "Трекер",
   "TurnOff": "Виключити",

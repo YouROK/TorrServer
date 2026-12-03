@@ -1,6 +1,7 @@
 package torr
 
 import (
+	"encoding/base32"
 	"fmt"
 	"io"
 	"os"
@@ -94,8 +95,23 @@ func SaveTorrentToDB(torr *Torrent) {
 	AddTorrentDB(torr)
 }
 
+// hashFromHex parses an info hash that came from an API request. Malformed
+// input is reported instead of panicking like metainfo.NewHashFromHex.
+// A 32-char base32 btih is a legal info hash too: ParseLink accepts it from
+// magnet links, so API lookups accept it here as well.
+func hashFromHex(hashHex string) (hash metainfo.Hash, ok bool) {
+	if len(hashHex) == 32 {
+		n, err := base32.StdEncoding.Decode(hash[:], []byte(hashHex))
+		return hash, err == nil && n == 20
+	}
+	return hash, hash.FromHexString(hashHex) == nil
+}
+
 func GetTorrent(hashHex string) *Torrent {
-	hash := metainfo.NewHashFromHex(hashHex)
+	hash, ok := hashFromHex(hashHex)
+	if !ok {
+		return nil
+	}
 	timeout := time.Second * time.Duration(sets.BTsets.TorrentDisconnectTimeout)
 	if timeout > time.Minute {
 		timeout = time.Minute
@@ -127,7 +143,10 @@ func GetTorrent(hashHex string) *Torrent {
 }
 
 func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
-	hash := metainfo.NewHashFromHex(hashHex)
+	hash, ok := hashFromHex(hashHex)
+	if !ok {
+		return nil
+	}
 	torr := bts.GetTorrent(hash)
 	torrDb := GetTorrentDB(hash)
 
@@ -172,7 +191,10 @@ func RemTorrent(hashHex string) {
 		log.TLogln("API RemTorrent: Read-only DB mode!", hashHex)
 		return
 	}
-	hash := metainfo.NewHashFromHex(hashHex)
+	hash, ok := hashFromHex(hashHex)
+	if !ok {
+		return
+	}
 
 	// Download the torrent before deleting it to get the "closed" status
 	torr := bts.GetTorrent(hash)
@@ -180,7 +202,7 @@ func RemTorrent(hashHex string) {
 		// If the torrent isn't in memory, just delete it from the database and the files
 		RemTorrentDB(hash)
 		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hashHex)
+			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
 			os.RemoveAll(name)
 		}
 		return
@@ -201,7 +223,7 @@ func RemTorrent(hashHex string) {
 
 		// Now we can safely delete the files from the disk
 		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hashHex)
+			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
 			if _, err := os.Stat(name); err == nil {
 				log.TLogln("Removing cache files for:", hashHex)
 				os.RemoveAll(name)
@@ -240,7 +262,10 @@ func ListTorrent() []*Torrent {
 }
 
 func DropTorrent(hashHex string) {
-	hash := metainfo.NewHashFromHex(hashHex)
+	hash, ok := hashFromHex(hashHex)
+	if !ok {
+		return
+	}
 	bts.RemoveTorrent(hash)
 }
 

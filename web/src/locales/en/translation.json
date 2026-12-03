@@ -12,6 +12,7 @@
     "Session": "Could not connect to Google Cast. Check the receiver and try again.",
     "Load": "The receiver could not load this stream. Check its network access and media compatibility, then try again."
   },
+  "Torrents": "Torrents",
   "About": "About",
   "Actions": "Actions",
   "Add": "Add",
@@ -209,6 +210,11 @@
   "PIP": "Picture-In-Picture",
   "Play": "Play",
   "Playlist": "Playlist",
+  "AllFiles": "All files",
+  "ExpandAll": "Expand all",
+  "CollapseAll": "Collapse all",
+  "CopyName": "Copy name",
+  "CopyPath": "Copy path",
   "Preload": "Preload",
   "ProjectSource": "Project GitHub",
   "PWAGuide": {
@@ -334,6 +340,8 @@
     "UseVLC": "Prompt to open video in VLC",
     "UseVLCDesktopHintPrefix": "Desktop requires",
     "UseVLCHint": "Add VLC player button to torrent content list",
+    "TrackTimecode": "Track playback timecode",
+    "TrackTimecodeHint": "Store playback position (timecode) in viewed data for resuming playback in clients like Lampa",
     "ViewedHistoryStorage": "Viewed History Storage:",
     "ViewedStorageHint": "Choose where to store viewed history"
   },
@@ -394,7 +402,8 @@
     "SortDescending": "Sort Descending",
     "Test": "Test",
     "TorrentAddedSuccessfully": "Torrent added successfully",
-    "TorznabHostURL": "Torznab Host URL"
+    "TorznabHostURL": "Torznab Host URL",
+    "TorznabHostURLHint": "Torznab base URL. A trailing /api is optional — TorrServer adds it if missing."
   },
   "Tracker": "Tracker",
   "TurnOff": "Turn Off",

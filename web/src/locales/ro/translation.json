@@ -1,4 +1,5 @@
 {
+  "Torrents": "Torrente",
   "About": "Despre",
   "Actions": "Acțiuni",
   "Add": "Adăugați",
@@ -202,6 +203,11 @@
   "PIP": "Imagine-în-Imagine",
   "Play": "Redare",
   "Playlist": "Playlist",
+  "AllFiles": "Toate fișierele",
+  "ExpandAll": "Extinde tot",
+  "CollapseAll": "Restrânge tot",
+  "CopyName": "Copiază numele",
+  "CopyPath": "Copiază calea",
   "Preload": "Preîncărcare",
   "ProjectSource": "GitHub",
   "PWAGuide": {
@@ -327,6 +333,8 @@
     "UseVLC": "Solicitare pentru deschiderea videoclipului în VLC",
     "UseVLCDesktopHintPrefix": "Pe PC este necesar",
     "UseVLCHint": "Adăugați butonul VLC player la lista de conținut torrent",
+    "TrackTimecode": "Urmărire timecode",
+    "TrackTimecodeHint": "Salvați poziția de redare (timecode) în istoricul vizionărilor pentru reluarea redării în clienți precum Lampa",
     "ViewedHistoryStorage": "Istoricul vizualizărilor stocate:",
     "ViewedStorageHint": "Alegeți unde să stocați istoricul vizualizat"
   },
@@ -387,7 +395,8 @@
     "SortDescending": "Sortare descrescătoare",
     "Test": "Test",
     "TorrentAddedSuccessfully": "Torrent adăugat cu succes",
-    "TorznabHostURL": "URL-ul serverului Torznab"
+    "TorznabHostURL": "URL-ul serverului Torznab",
+    "TorznabHostURLHint": "URL de bază Torznab. /api la final este opțional — TorrServer îl adaugă dacă lipsește."
   },
   "Tracker": "Tracker",
   "TurnOff": "Oprire",

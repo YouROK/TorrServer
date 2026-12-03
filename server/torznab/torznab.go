@@ -12,6 +12,7 @@ import (
 	"server/log"
 	"server/rutor/models"
 	"server/settings"
+	"server/version"
 )
 
 type TorznabAttribute struct {
@@ -43,6 +44,32 @@ type TorznabChannel struct {
 
 type TorznabResponse struct {
 	Channel TorznabChannel `xml:"channel"`
+}
+
+// httpGet performs a GET request with a browser-like User-Agent, because
+// some Torznab indexers (e.g. behind a WAF) return 403 without one.
+func httpGet(u string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "TorrServer-Torznab/"+version.Version)
+	return http.DefaultClient.Do(req)
+}
+
+// buildAPIURL normalizes a Torznab host and returns the parsed URL
+// pointing to the "api" endpoint. It accepts hosts with or without an
+// http(s):// scheme and with or without a trailing "/api" or "/api/" segment.
+func buildAPIURL(host string) (*url.URL, error) {
+	host = strings.TrimSpace(host)
+	if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+		host = "http://" + host
+	}
+	host = strings.TrimRight(host, "/")
+	host = strings.TrimSuffix(host, "/api")
+	host = strings.TrimRight(host, "/")
+
+	return url.Parse(host + "/api")
 }
 
 func Search(query string, index int) []*models.TorrentDetails {
@@ -88,7 +115,7 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 		host += "/"
 	}
 
-	u, err := url.Parse(host + "api")
+	u, err := buildAPIURL(host)
 	if err != nil {
 		log.TLogln("Error parsing Torznab host:", err)
 		return nil
@@ -111,7 +138,7 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 
 	u.RawQuery = q.Encode()
 
-	resp, err := http.Get(u.String())
+	resp, err := httpGet(u.String())
 	if err != nil {
 		log.TLogln("Error connecting to Torznab:", err)
 		return nil
@@ -175,14 +202,11 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 }
 
 func Test(host, key string) error {
-	if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
-		host = "http://" + host
-	}
 	if !strings.HasSuffix(host, "/") {
 		host += "/"
 	}
 
-	u, err := url.Parse(host + "api")
+	u, err := buildAPIURL(host)
 	if err != nil {
 		return err
 	}
@@ -192,7 +216,7 @@ func Test(host, key string) error {
 	q.Set("t", "caps")
 	u.RawQuery = q.Encode()
 
-	resp, err := http.Get(u.String())
+	resp, err := httpGet(u.String())
 	if err != nil {
 		return err
 	}
@@ -250,7 +274,7 @@ func formatSize(bytes int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cCiB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	return fmt.Sprintf("%.1f %ciB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 func extractHash(magnet string) string {

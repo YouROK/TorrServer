@@ -51,6 +51,7 @@ allowing the cache size to be adjusted according to the system parameters and th
 - Optional DLNA server
 - Optional GStreamer HLS remuxing and transcoding (`-gst` builds from release 141.10)
 - Native [MCP](server/mcp/README.md) server for AI agents (OpenClaw, Hermes, and other MCP clients)
+- External subtitles (SRT/ASS/SSA/VTT to WebVTT) for web players and external players
 
 ## Getting Started
 
@@ -226,8 +227,8 @@ On FreeBSD (TrueNAS/FreeNAS) you can use this plugin: <https://github.com/filka9
 - `--pubipv6 PUBIPV6`, `-6 PUBIPV6` - set public IPv6 addr
 - `--searchwa`, `-s` - allow search without authentication
 - `--maxsize MAXSIZE`, `-m MAXSIZE` - max allowed stream size (in Bytes)
-- `--tg TGTOKEN`, `-T TGTOKEN` - [Telegram bot](server/tgbot/README.md) token
-- `--fuse FUSEPATH`, `-f FUSEPATH` - FUSE mount path
+- `--tgtoken TGTOKEN`, `-T TGTOKEN` - [Telegram bot](server/tgbot/README.md) token
+- `--fusepath FUSEPATH`, `-f FUSEPATH` - FUSE mount path
 - `--webdav` - enable WebDAV
 - `--proxyurl PROXYURL` - set proxy URL for BitTorrent traffic (HTTP, SOCKS4, SOCKS5, SOCKS5H), example: socks5h://user:password@example.com:2080
 - `--proxymode PROXYMODE` - set proxy mode: "tracker" (only HTTP trackers, default), "peers" (only peer connections), or "full" (all traffic)
@@ -237,7 +238,7 @@ On FreeBSD (TrueNAS/FreeNAS) you can use this plugin: <https://github.com/filka9
 Example:
 
 ```bash
-TorrServer-darwin-arm64 [--port PORT] [--ip IP ...] [--path PATH] [--logpath LOGPATH] [--weblogpath WEBLOGPATH] [--rdb] [--httpauth] [--dontkill] [--ui] [--torrentsdir TORRENTSDIR] [--torrentaddr TORRENTADDR] [--pubipv4 PUBIPV4] [--pubipv6 PUBIPV6] [--searchwa] [--maxsize MAXSIZE] [--tg TGTOKEN] [--fuse FUSEPATH] [--webdav] [--ssl] [--sslport PORT] [--sslcert PATH] [--sslkey PATH] [--force-https] [--http-media] [--https-only]
+TorrServer-darwin-arm64 [--port PORT] [--ip IP ...] [--path PATH] [--logpath LOGPATH] [--weblogpath WEBLOGPATH] [--rdb] [--httpauth] [--dontkill] [--ui] [--torrentsdir TORRENTSDIR] [--torrentaddr TORRENTADDR] [--pubipv4 PUBIPV4] [--pubipv6 PUBIPV6] [--searchwa] [--maxsize MAXSIZE] [--tgtoken TGTOKEN] [--fusepath FUSEPATH] [--webdav] [--ssl] [--sslport PORT] [--sslcert PATH] [--sslkey PATH] [--force-https] [--http-media] [--https-only]
 ```
 
 ### Running in Docker & Docker Compose
@@ -282,8 +283,8 @@ docker run --rm -d --name torrserver -v ~/ts:/opt/ts -p 8090:8090 ghcr.io/yourok
 - `TS_PUBLIC_IPV4_ADDR` – Sets the public IPv4 address using the `--pubipv4` flag.
 - `TS_PUBLIC_IPV6_ADDR` – Sets the public IPv6 address using the `--pubipv6` flag.
 - `TS_MAX_SIZE` – Defines the maximum allowed stream size (in bytes) via the `--maxsize` flag.
-- `TS_TELEGRAM_TOKEN` – Sets the Telegram bot token using the `--tg` flag.
-- `TS_FUSE_PATH` – Sets the FUSE mount point path using the `--fuse` flag.
+- `TS_TELEGRAM_TOKEN` – Sets the Telegram bot token using the `--tgtoken` flag.
+- `TS_FUSE_PATH` – Sets the FUSE mount point path using the `--fusepath` flag.
 - `TS_WEBDAV_ENABLE` – If set to `1`, enables WebDAV support via the `--webdav` flag.
 
 Example with full override command (on default values):
@@ -294,6 +295,8 @@ docker run --rm -d -e TS_PORT=5665 -e TS_DONTKILL=1 -e TS_HTTPAUTH=1 -e TS_RDB=1
 
 #### Docker Compose
 
+With `network_mode: host` (needed for DLNA), do not publish `ports:` — the container uses the host network directly. Use bridge networking and a `ports` mapping only when DLNA is not required.
+
 ```yml
 # docker-compose.yml
 
@@ -302,7 +305,7 @@ services:
     torrserver:
         image: ghcr.io/yourok/torrserver
         container_name: torrserver
-        network_mode: host    # to allow DLNA feature
+        network_mode: host    # to allow DLNA feature; omit ports: in this mode
         environment:
             - TS_PORT=5665
             - TS_DONTKILL=1
@@ -312,8 +315,6 @@ services:
         volumes:
             - './CACHE:/opt/ts/torrents'
             - './CONFIG:/opt/ts/config'
-        ports:
-            - '5665:5665'
         restart: unless-stopped
         
 
@@ -352,7 +353,7 @@ More info at <https://github.com/YouROK/TorrServer/tree/master/web#readme>
 
 #### Server
 
-- Install [Golang](https://golang.org/doc/install) 1.20+
+- Install [Golang](https://golang.org/doc/install) 1.25+
 - Go to the TorrServer source directory
 - Run build script under linux or macOS `build-all.sh`
 
@@ -752,24 +753,28 @@ Configure it in the web UI: **Settings → Torznab**.
 
 Each Torznab indexer needs:
 
-- **Host URL**: full URL to the Torznab API endpoint.
-  - Jackett example:
+- **Host URL**: Torznab base URL. TorrServer always calls the `/api` endpoint and accepts Host with or without a trailing `/api` or `/api/` (it will not be doubled).
+  - Jackett example (either form works):
 
   ```shell
   http://192.168.1.10:9117/api/v2.0/indexers/all/results/torznab/
+  http://192.168.1.10:9117/api/v2.0/indexers/all/results/torznab/api
   ```
 
   - Prowlarr example:
-  
+
   ```shell
   http://localhost:9696/1
   ```
-  
-  - Make sure to include the correct trailing slash (`/`) in your indexer's URL,
-  as required by your Torznab provider. TorrServer will try to properly format the path,
-  but matching your indexer's expected format is best to avoid connection issues.
-  
+
+  - Other indexers often document the full endpoint with `/api` (e.g. `http://127.0.0.1:9117/torznab/api`). You can paste that as-is.
+
 - **API Key**: the key from your Torznab indexer manager.
+- **Name** (optional): label shown in the UI instead of the host URL.
+- **Categories** / **CatType** (optional, Pro mode in the UI):
+  - `default` — Movies and TV (`5000,2000`)
+  - `manual` — comma-separated Torznab category IDs
+  - `all` — no category filter
 
 ### Enabling Torznab search
 
@@ -799,7 +804,7 @@ cd server
 CGO_ENABLED=0 go build -tags="nosqlite gst" -trimpath -o TorrServer-gst ./cmd
 ```
 
-Supported gst targets are Windows amd64, Linux amd64/arm64, and macOS amd64/arm64. A Windows single-file build with an embedded runtime additionally uses the `embed_gstlib` tag and `server/gstreamer/gst-libs/win-x86_64`; see [BUILD_WINDOWS_GSTREAMER.md](BUILD_WINDOWS_GSTREAMER.md).
+Supported gst targets are Windows amd64, Linux amd64/arm64, and macOS amd64/arm64. A Windows single-file build with an embedded runtime additionally uses the `embed_gstlib` tag and `server/gstreamer/gst-libs/win-x86_64`; see [`.github/scripts/build-gst-windows.ps1`](.github/scripts/build-gst-windows.ps1).
 
 ### Runtime loading
 
@@ -866,7 +871,7 @@ Package roles:
 
 The selected repository must provide GStreamer 1.22 or newer.
 
-Hardware encoders are optional. They also require a compatible vendor driver and GStreamer encoder plugin; TorrServer tests the available candidates and falls back to `x264enc` when none can start.
+Hardware encoders are optional. They also require a compatible vendor driver and GStreamer encoder plugin; TorrServer tests the available candidates and falls back to `x264enc` when none can start. Candidates include NVENC, QSV, AMF, D3D11/MF, D3D12, and VAAPI (`vah264enc`) on Linux. On Linux, install something like `gstreamer1.0-vaapi` (or the distro equivalent) and a working GPU driver (`vainfo` is useful for checks); TorrServer probes what can start and uses `x264enc` if none succeed.
 
 **Fedora / RHEL / Rocky / AlmaLinux**
 
@@ -1045,6 +1050,20 @@ With all `Transcode*` options disabled, H.264, H.265/HEVC, AV1, and VP9 video is
 | `GET /gst/:hash/heartbeat` | Keep the task and its torrent active; returns torrent state details |
 | `GET /gst/remove` | Dispose the task and drop the torrent cache (`hash` or `id` query) |
 
+## External subtitles
+
+TorrServer can find subtitle files that lie next to a video inside a torrent and serve them to clients, converted to WebVTT or in their original format. It works in all builds and needs no external tools.
+
+```
+GET /subs/{hash}/{id}                  list subtitle tracks for the video file {id}
+GET /subs/{hash}/{id}?track={index}    return one subtitle file (WebVTT by default)
+```
+
+Query parameters for `track`: `format` (`vtt` or `original`) and `encoding` (`utf8` or `windows-1251`).
+
+See [server/subs/README.md](server/subs/README.md) for the supported formats and encodings, and for the file layouts inside a torrent that are recognized.
+
+
 ## Donate
 
 - [YooMoney](https://yoomoney.ru/to/410013733697114/200)
@@ -1071,4 +1090,29 @@ With all `Transcode*` options disabled, H.264, H.265/HEVC, AV1, and VP9 video is
 - [butaford](https://github.com/butaford) Pavel for make docker file and scripts
 - [filimonic](https://github.com/filimonic) Alexey D. Filimonov
 - [leporel](https://github.com/leporel) Viacheslav Evseev
+- [VuzzyM](https://github.com/VuzzyM) Vuzzy
+- [GriefNorth](https://github.com/GriefNorth)
+- [nikita322](https://github.com/nikita322) Nikita
+- [staners2](https://github.com/staners2) Dima Aratin
+- [kostiavn](https://github.com/kostiavn)
+- [srgsf](https://github.com/srgsf)
+- [ngcores](https://github.com/ngcores) for GStreamer
+- [Cleste](https://github.com/Cleste) Kirill Pimenov
+- [Fikirsiz](https://github.com/Fikirsiz)
+- [kirill-782](https://github.com/kirill-782)
+- [nikitenich](https://github.com/nikitenich) Ilya Nikitenkov
+- [nicuvam](https://github.com/nicuvam) Nicu
+- [letov404-ai](https://github.com/letov404-ai)
+- [SHAREN](https://github.com/SHAREN) Renat Sharipov
+- [DrachenClon22](https://github.com/DrachenClon22) Artem
+- [nfvelten](https://github.com/nfvelten) Nicholas Velten
+- [uPagge](https://github.com/uPagge) Struchkov Mark
+- [LuckyRu](https://github.com/LuckyRu) Alexander
+- [ManSio](https://github.com/ManSio) Mikhail
+- [vladikshkwok](https://github.com/vladikshkwok) Vladis.Shkarubov
+- [jayhemnani9910](https://github.com/jayhemnani9910) Jay Hemnani
+- [Drafteed](https://github.com/Drafteed) Artem Draft
+- [LLlnak](https://github.com/LLlnak)
+- [mvanhorn](https://github.com/mvanhorn) Matt Van Horn
+- [BL4DCP](https://github.com/BL4DCP)
 - and others

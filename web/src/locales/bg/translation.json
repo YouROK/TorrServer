@@ -1,4 +1,5 @@
 {
+  "Torrents": "Торенти",
   "About": "Относно",
   "Actions": "Действия",
   "Add": "Добави",
@@ -202,6 +203,11 @@
   "PIP": "PIP",
   "Play": "Възпроизв.",
   "Playlist": "Плейлист",
+  "AllFiles": "Всички файлове",
+  "ExpandAll": "Разгъни всички",
+  "CollapseAll": "Свий всички",
+  "CopyName": "Копирай името",
+  "CopyPath": "Копирай пътя",
   "Preload": "Предварително зареждане",
   "ProjectSource": "GitHub на проекта",
   "PWAGuide": {
@@ -327,6 +333,8 @@
     "UseVLC": "Подкана за отваряне на видео във VLC",
     "UseVLCDesktopHintPrefix": "На компютър е необходим",
     "UseVLCHint": "Добави бутон към VLC плеъра за списъка с торенти",
+    "TrackTimecode": "Проследяване на таймкод",
+    "TrackTimecodeHint": "Запазване на позицията на възпроизвеждане (таймкод) в историята за възобновяване в Lampa и други клиенти",
     "ViewedHistoryStorage": "Съхранение на историята на прегледите:",
     "ViewedStorageHint": "Изберете къде да съхранявате историята на прегледите"
   },
@@ -387,7 +395,8 @@
     "SortDescending": "Сортиране по низходящ ред",
     "Test": "Тест",
     "TorrentAddedSuccessfully": "Торентът е добавен успешно",
-    "TorznabHostURL": "URL адрес на Torznab сървъра"
+    "TorznabHostURL": "URL адрес на Torznab сървъра",
+    "TorznabHostURLHint": "Базов Torznab URL. Крайното /api е по избор — TorrServer го добавя, ако липсва."
   },
   "Tracker": "Тракер",
   "TurnOff": "Изключване",

@@ -1,4 +1,5 @@
 {
+  "Torrents": "种子",
   "About": "关于",
   "Actions": "操作",
   "Add": "添加",
@@ -202,6 +203,11 @@
   "PIP": "画中画",
   "Play": "播放",
   "Playlist": "播放列表",
+  "AllFiles": "所有文件",
+  "ExpandAll": "全部展开",
+  "CollapseAll": "全部折叠",
+  "CopyName": "复制名称",
+  "CopyPath": "复制路径",
   "Preload": "预加载",
   "ProjectSource": "项目GitHub",
   "PWAGuide": {
@@ -327,6 +333,8 @@
     "UseVLC": "提示在VLC中打开视频",
     "UseVLCDesktopHintPrefix": "桌面端需要",
     "UseVLCHint": "将VLC播放器按钮添加到种子内容列表",
+    "TrackTimecode": "跟踪播放时间码",
+    "TrackTimecodeHint": "在已观看数据中保存播放位置（时间码），以便在 Lampa 等客户端中继续播放",
     "ViewedHistoryStorage": "查看历史存储：",
     "ViewedStorageHint": "存储查看历史记录的位置"
   },
@@ -387,7 +395,8 @@
     "SortDescending": "降序排序",
     "Test": "测试",
     "TorrentAddedSuccessfully": "种子添加成功",
-    "TorznabHostURL": "Torznab主机URL"
+    "TorznabHostURL": "Torznab主机URL",
+    "TorznabHostURLHint": "Torznab 基础 URL。末尾的 /api 可选 — 若缺失，TorrServer 会自动添加。"
   },
   "Tracker": "Tracker",
   "TurnOff": "关闭",
