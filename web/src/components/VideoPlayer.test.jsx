@@ -1,4 +1,4 @@
-import ReactDOM from 'react-dom'
+import { render as mountComponent, unmountComponentAtNode } from 'react-dom'
 import { act, Simulate } from 'react-dom/test-utils'
 
 import VideoPlayer from './VideoPlayer'
@@ -88,7 +88,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => {
-    ReactDOM.unmountComponentAtNode(container)
+    unmountComponentAtNode(container)
   })
   container.remove()
   jest.restoreAllMocks()
@@ -96,7 +96,7 @@ afterEach(() => {
 
 const render = async () => {
   await act(async () => {
-    ReactDOM.render(
+    mountComponent(
       <VideoPlayer videoSrc='https://media.example/sample.mp4' title='Sample' initiallyOpen showTrigger={false} />,
       container,
     )

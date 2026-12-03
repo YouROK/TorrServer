@@ -1,4 +1,4 @@
-import ReactDOM from 'react-dom'
+import { render as mountComponent, unmountComponentAtNode } from 'react-dom'
 import { act } from 'react-dom/test-utils'
 
 import useGoogleCast from './useGoogleCast'
@@ -35,7 +35,7 @@ const Harness = props => {
 const render = async changes => {
   props = { ...props, ...changes }
   await act(async () => {
-    ReactDOM.render(<Harness {...props} />, container)
+    mountComponent(<Harness {...props} />, container)
   })
 }
 const emitRemote = () => remoteListeners.forEach(listener => listener())
@@ -117,7 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => {
-    ReactDOM.unmountComponentAtNode(container)
+    unmountComponentAtNode(container)
   })
   container.remove()
   jest.useRealTimers()
