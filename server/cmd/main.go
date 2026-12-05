@@ -285,7 +285,6 @@ func watchTDir(dir string) {
 
 				// Long database operation is now safe
 				torr.SaveTorrentToDB(tor) // Save torrent metadata into SQLite database.
-				tor.Drop()                // Free RAM by removing torrent from active memory after processing.
 
 				// Safely remove the original torrent file before writing to database.
 				// This prevents reprocessing in case of repeated filesystem events.

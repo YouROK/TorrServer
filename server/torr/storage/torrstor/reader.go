@@ -44,6 +44,16 @@ func newReader(file *torrent.File, cache *Cache) *Reader {
 	r.isUse = true
 
 	cache.muReaders.Lock()
+	if cache.isClosed.Load() || cache.readers == nil {
+		cache.muReaders.Unlock()
+// The cache is already closed: Close() has set readers (and pieces) to nil. We return nil to avoid a panic when writing to a nil map.
+		r.isClosed = true
+		if r.Reader != nil {
+			_ = r.Reader.Close()
+			r.Reader = nil
+		}
+		return nil
+	}
 	cache.readers[r] = struct{}{}
 	cache.muReaders.Unlock()
 	return r
