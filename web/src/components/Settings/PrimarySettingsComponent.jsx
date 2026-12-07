@@ -34,6 +34,7 @@ export default function PrimarySettingsComponent({
   cachePercentage,
   preloadCachePercentage,
   cacheSize,
+  manualCacheSizeInvalid,
   isProMode,
   setCacheSize,
   setCachePercentage,
@@ -41,7 +42,7 @@ export default function PrimarySettingsComponent({
   updateSettings,
 }) {
   const { t } = useTranslation()
-  const { UseDisk, TorrentsSavePath, RemoveCacheOnDrop } = settings || {}
+  const { UseDisk, TorrentsSavePath, RemoveCacheOnDrop, ManualCacheSize, ManualCachePath } = settings || {}
   const preloadCacheSize = Math.round((cacheSize / 100) * preloadCachePercentage)
 
   return (
@@ -172,6 +173,34 @@ export default function PrimarySettingsComponent({
           </StorageButton>
         </CacheStorageSelector>
       )}
+
+      <div>
+        <SettingSectionLabel>{t('ManualCacheSettings.title')}</SettingSectionLabel>
+        <TextField
+          onChange={inputForm}
+          margin='normal'
+          id='ManualCacheSize'
+          label={t('ManualCacheSettings.size', { unit: t('MB') })}
+          value={ManualCacheSize}
+          type='number'
+          inputProps={{ min: 0, step: 'any' }}
+          error={manualCacheSizeInvalid}
+          helperText={manualCacheSizeInvalid && t('ManualCacheSettings.invalidSize')}
+          variant='outlined'
+          fullWidth
+        />
+        <TextField
+          onChange={inputForm}
+          margin='normal'
+          id='ManualCachePath'
+          label={t('ManualCacheSettings.path')}
+          value={ManualCachePath}
+          type='text'
+          helperText={t('ManualCacheSettings.pathHint')}
+          variant='outlined'
+          fullWidth
+        />
+      </div>
     </MainSettingsContent>
   )
 }

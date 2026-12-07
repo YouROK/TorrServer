@@ -42,6 +42,7 @@ allowing the cache size to be adjusted according to the system parameters and th
 ## Features
 
 - Caching
+- [Manual disk cache](server/torr/storage/manualcache/README.md) for selected files, with a server-wide queue and disk limit
 - Streaming
 - Local and Remote Server
 - Viewing torrents on various devices

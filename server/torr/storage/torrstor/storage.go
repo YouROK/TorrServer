@@ -2,8 +2,10 @@ package torrstor
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"server/torr/storage"
+	"server/torr/storage/manualcache"
 
 	"github.com/anacrolix/torrent/metainfo"
 	ts "github.com/anacrolix/torrent/storage"
@@ -15,6 +17,7 @@ type Storage struct {
 	caches   map[metainfo.Hash]*Cache
 	capacity int64
 	mu       sync.Mutex
+	manual   atomic.Pointer[manualcache.Store]
 }
 
 func NewStorage(capacity int64) *Storage {
@@ -22,6 +25,10 @@ func NewStorage(capacity int64) *Storage {
 	stor.capacity = capacity
 	stor.caches = make(map[metainfo.Hash]*Cache)
 	return stor
+}
+
+func (s *Storage) SetManualStore(store *manualcache.Store) {
+	s.manual.Store(store)
 }
 
 func (s *Storage) OpenTorrent(info *metainfo.Info, infoHash metainfo.Hash) (ts.TorrentImpl, error) {

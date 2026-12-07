@@ -3,13 +3,13 @@ import { createGlobalStyle } from 'styled-components'
 export default createGlobalStyle`
   *,
   *::before,
-  *::after {  
+  *::after {
     margin: 0;
     padding: 0;
     box-sizing: inherit;
   }
 
-  body {  
+  body {
     font-family: "Open Sans", sans-serif;
     box-sizing: border-box;
     -webkit-font-smoothing: antialiased;

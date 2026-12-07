@@ -8,8 +8,8 @@ import { THEME_MODES } from 'style/materialUISetup'
 import { useCreateCacheMap } from '../customHooks'
 import getShortCacheMap from './getShortCacheMap'
 import fitCacheMap from './fitCacheMap'
-import { SnakeWrapper, ScrollNotification } from './style'
-import { createGradient, snakeSettings } from './snakeSettings'
+import { ManualDiskLegend, SnakeWrapper, ScrollNotification } from './style'
+import { createGradient, diskMarkerColors, snakeSettings } from './snakeSettings'
 
 const MAX_SHRINK = 256
 
@@ -25,6 +25,8 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
   const settingsTarget = isMini ? 'mini' : 'default'
   const { isDarkMode } = useContext(DarkModeContext)
   const theme = isDarkMode ? THEME_MODES.DARK : THEME_MODES.LIGHT
+  const diskMarkerColor = diskMarkerColors[theme]
+  const { Capacity, PiecesLength, PiecesCount } = cache
 
   const {
     readerColor,
@@ -43,24 +45,24 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
   const pieceSizeWithGap = pieceSize + gapBetweenPieces
   const piecesInOneRow = Math.floor(canvasWidth / pieceSizeWithGap)
 
-  let shotCacheMap
-  if (isMini) {
-    // there can't be more blocks than pieces in the torrent, even if the cache is bigger than the torrent
-    const preloadPiecesAmount = Math.min(Math.round(cache.Capacity / cache.PiecesLength - 1), cache.PiecesCount)
-    shotCacheMap = getShortCacheMap({ cacheMap, preloadPiecesAmount, piecesInOneRow })
-  }
-  const fullSource = isMini ? shotCacheMap : cacheMap
-  const source = useMemo(
-    () => fitCacheMap({ source: fullSource, piecesInOneRow, pieceSizeWithGap, canvasWidth, shrink }),
-    [fullSource, piecesInOneRow, pieceSizeWithGap, canvasWidth, shrink],
-  )
+  const source = useMemo(() => {
+    // There can't be more blocks than pieces in the torrent, even if the cache is bigger than the torrent.
+    const preloadPiecesAmount = Math.min(Math.round(Capacity / PiecesLength - 1), PiecesCount)
+    const cells = isMini ? getShortCacheMap({ cacheMap, preloadPiecesAmount, piecesInOneRow }) : cacheMap
+    return fitCacheMap({ source: cells, piecesInOneRow, pieceSizeWithGap, canvasWidth, shrink })
+  }, [Capacity, PiecesLength, PiecesCount, cacheMap, isMini, piecesInOneRow, pieceSizeWithGap, canvasWidth, shrink])
   const startingXPoint = Math.ceil((canvasWidth - pieceSizeWithGap * piecesInOneRow) / 2) // needed to center grid
-  const height = Math.ceil(source.length / piecesInOneRow) * pieceSizeWithGap
+  const height = piecesInOneRow > 0 ? Math.ceil(source.length / piecesInOneRow) * pieceSizeWithGap : 0
 
   useEffect(() => {
-    if (!canvasWidth || !height) return
-
     const canvas = canvasRef.current
+    if (!canvasWidth || !height) {
+      canvas.width = 0
+      canvas.height = 0
+      ctxRef.current = null
+      return
+    }
+
     canvas.width = canvasWidth
     canvas.height = height
     ctxRef.current = canvas.getContext('2d')
@@ -78,11 +80,11 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
 
   useEffect(() => {
     const ctx = ctxRef.current
-    if (!ctx) return
+    if (!ctx || !height) return
 
     ctx.clearRect(0, 0, canvasWidth, height)
 
-    source.forEach(({ percentage, priority, isReader, isReaderRange }, i) => {
+    source.forEach(({ percentage, priority, isReader, isReaderRange, isOnDisk }, i) => {
       const inProgress = percentage > 0 && percentage < 100
       const isCompleted = percentage === 100
       const currentRow = i % piecesInOneRow
@@ -109,6 +111,11 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
       ctx.translate(x, y)
       ctx.fillRect(0, 0, pieceSize, pieceSize)
       ctx.strokeRect(0, 0, pieceSize, pieceSize)
+      if (isOnDisk) {
+        const markerSize = Math.ceil(pieceSize / 3)
+        ctx.fillStyle = diskMarkerColor
+        ctx.fillRect(pieceSize - markerSize - borderWidth, borderWidth, markerSize, markerSize)
+      }
       ctx.setTransform(1, 0, 0, 1, 0, 0)
 
       if (isSnakeDebugMode && priority > 0) {
@@ -140,6 +147,7 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
     borderWidth,
     settingsTarget,
     completeColor,
+    diskMarkerColor,
     readerColor,
     rangeColor,
     isMini,
@@ -155,6 +163,13 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
             <canvas key={shrink} ref={canvasRef} />
           </SnakeWrapper>
 
+          {height > 0 && source.some(({ isOnDisk }) => isOnDisk) && (
+            <ManualDiskLegend>
+              <span aria-hidden='true' style={{ backgroundColor: diskMarkerColor }} />
+              {t('CacheTorrent.diskMapLegend')}
+            </ManualDiskLegend>
+          )}
+
           {isMini && height >= cacheMaxHeight && <ScrollNotification>{t('ScrollDown')}</ScrollNotification>}
         </div>
       )}
@@ -164,5 +179,13 @@ const TorrentCache = ({ cache, isMini, isSnakeDebugMode }) => {
 
 export default memo(
   TorrentCache,
-  (prev, next) => isEqual(prev.cache.Pieces, next.cache.Pieces) && isEqual(prev.cache.Readers, next.cache.Readers),
+  (prev, next) =>
+    prev.isMini === next.isMini &&
+    prev.isSnakeDebugMode === next.isSnakeDebugMode &&
+    prev.cache.Capacity === next.cache.Capacity &&
+    prev.cache.PiecesLength === next.cache.PiecesLength &&
+    prev.cache.PiecesCount === next.cache.PiecesCount &&
+    isEqual(prev.cache.Pieces, next.cache.Pieces) &&
+    isEqual(prev.cache.Readers, next.cache.Readers) &&
+    isEqual(prev.cache.ManualPieces, next.cache.ManualPieces),
 )

@@ -24,6 +24,8 @@ import TMDBSettings from './TMDBSettings'
 import GStreamerSettings from './GStreamerSettings'
 import WAFSettings from './WAFSettings'
 
+const MEBIBYTE = 1024 * 1024
+
 export default function SettingsDialog({ handleClose }) {
   const { t } = useTranslation()
   const fullScreen = useMediaQuery('@media (max-width:930px)')
@@ -62,7 +64,13 @@ export default function SettingsDialog({ handleClose }) {
 
   useEffect(() => {
     axios.post(settingsHost(), { action: 'get' }).then(({ data }) => {
-      setSettings({ ...data, CacheSize: data.CacheSize / (1024 * 1024) })
+      setSettings({
+        ...data,
+        CacheSize: data.CacheSize / MEBIBYTE,
+        ManualCacheSize:
+          data.ManualCacheSize == null ? defaultSettings.ManualCacheSize : data.ManualCacheSize / MEBIBYTE,
+        ManualCachePath: data.ManualCachePath ?? defaultSettings.ManualCachePath,
+      })
     })
   }, [])
 
@@ -76,10 +84,14 @@ export default function SettingsDialog({ handleClose }) {
 
   const ref = useOnStandaloneAppOutsideClick(requestClose)
 
+  const manualCacheBytes = Math.round(settings?.ManualCacheSize * MEBIBYTE)
+  const manualCacheSizeInvalid = !Number.isSafeInteger(manualCacheBytes) || manualCacheBytes <= 0
+
   const handleSave = () => {
-    if (!requestClose()) return
+    if (manualCacheSizeInvalid || !requestClose()) return
     const sets = JSON.parse(JSON.stringify(settings))
-    sets.CacheSize = cacheSize * 1024 * 1024
+    sets.CacheSize = cacheSize * MEBIBYTE
+    sets.ManualCacheSize = manualCacheBytes
     sets.ReaderReadAHead = cachePercentage
     sets.PreloadCache = preloadCachePercentage
     axios.post(settingsHost(), { action: 'set', sets })
@@ -221,6 +233,7 @@ export default function SettingsDialog({ handleClose }) {
                   cachePercentage={cachePercentage}
                   preloadCachePercentage={preloadCachePercentage}
                   cacheSize={cacheSize}
+                  manualCacheSizeInvalid={manualCacheSizeInvalid}
                   isProMode={isProMode}
                   setCacheSize={setCacheSize}
                   setCachePercentage={setCachePercentage}
@@ -298,7 +311,7 @@ export default function SettingsDialog({ handleClose }) {
           variant='contained'
           onClick={handleSave}
           color='secondary'
-          disabled={selectedTab === tabAccess && wafDirty}
+          disabled={manualCacheSizeInvalid || (selectedTab === tabAccess && wafDirty)}
           title={selectedTab === tabAccess && wafDirty ? t('WAF.SeparateSaveHint') : undefined}
         >
           {t('Save')}

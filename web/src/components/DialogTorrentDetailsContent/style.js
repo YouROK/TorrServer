@@ -105,6 +105,29 @@ export const CacheSection = styled.section`
   `}
 `
 
+export const ManualCacheSection = styled.div`
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+
+  .manual-cache-warning {
+    padding: 8px 10px;
+    border-left: 3px solid #b47423;
+    background: rgba(205, 161, 132, 0.18);
+    border-radius: 3px;
+  }
+
+  .manual-cache-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+
+    > button {
+      flex: 1 1 auto;
+    }
+  }
+`
+
 export const TorrentFilesSection = styled.section`
   ${({
     theme: {

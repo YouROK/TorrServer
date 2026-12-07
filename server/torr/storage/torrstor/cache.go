@@ -31,6 +31,7 @@ type Cache struct {
 
 	pieceLength int64
 	pieceCount  int
+	info        *metainfo.Info
 
 	// pieces content is immutable after Init; muPieces guards the map
 	// reference itself (nilled in Close), so holders of a snapshot may
@@ -47,17 +48,19 @@ type Cache struct {
 	// muPrio serializes clearPriority and setLoadPriority so that the priority
 	// reset of a reader that has just closed cannot wipe the priorities a
 	// freshly created reader has already set.
-	muPrio  sync.Mutex
-	torrent *torrent.Torrent
+	muPrio      sync.Mutex
+	manualIndex int // guarded by muPrio; -1 when no manual piece is being requested
+	torrent     atomic.Pointer[torrent.Torrent]
 }
 
 func NewCache(capacity int64, storage *Storage) *Cache {
 	ret := &Cache{
-		capacity: capacity,
-		filled:   0,
-		pieces:   make(map[int]*Piece),
-		storage:  storage,
-		readers:  make(map[*Reader]struct{}),
+		capacity:    capacity,
+		filled:      0,
+		pieces:      make(map[int]*Piece),
+		storage:     storage,
+		readers:     make(map[*Reader]struct{}),
+		manualIndex: -1,
 	}
 
 	return ret
@@ -72,6 +75,7 @@ func (c *Cache) Init(info *metainfo.Info, hash metainfo.Hash) {
 	c.pieceLength = info.PieceLength
 	c.pieceCount = info.NumPieces()
 	c.hash = hash
+	c.info = info
 
 	if settings.BTsets.UseDisk {
 		name := filepath.Join(settings.BTsets.TorrentsSavePath, hash.HexString())
@@ -103,7 +107,7 @@ func (c *Cache) priorityWatchdog() {
 		if c.isClosed.Load() {
 			return
 		}
-		if c.torrent == nil {
+		if c.torrent.Load() == nil {
 			continue
 		}
 		if c.GetUseReaders() > 0 {
@@ -113,10 +117,10 @@ func (c *Cache) priorityWatchdog() {
 }
 
 func (c *Cache) SetTorrent(torr *torrent.Torrent) {
-	if c == nil {
+	if c == nil || torr == nil || c.isClosed.Load() {
 		return
 	}
-	c.torrent = torr
+	c.torrent.CompareAndSwap(nil, torr)
 }
 
 func (c *Cache) getPieces() map[int]*Piece {
@@ -143,12 +147,12 @@ func (c *Cache) Piece(m metainfo.Piece) storage.PieceImpl {
 }
 
 func (c *Cache) Close() error {
-	if c.torrent != nil {
-		log.TLogln("Close cache for:", c.torrent.Name(), c.hash)
+	c.isClosed.Store(true)
+	if torr := c.torrent.Load(); torr != nil {
+		log.TLogln("Close cache for:", torr.Name(), c.hash)
 	} else {
 		log.TLogln("Close cache for:", c.hash)
 	}
-	c.isClosed.Store(true)
 
 	c.storage.removeCache(c.hash)
 
@@ -196,19 +200,25 @@ func (c *Cache) AdjustRA(readahead int64) {
 
 func (c *Cache) GetState() *state.CacheState {
 	cState := new(state.CacheState)
+	torr := c.torrent.Load()
 
 	piecesState := make(map[int]state.ItemState, 0)
 	var fill int64 = 0
 
 	for _, p := range c.getPieces() {
-		if p.Size > 0 {
-			fill += p.Size
+		snapshot := p.snapshot()
+		if snapshot.size > 0 {
+			fill += snapshot.size
+			var priority int
+			if torr != nil {
+				priority = int(torr.PieceState(p.Id).Priority)
+			}
 			piecesState[p.Id] = state.ItemState{
 				Id:        p.Id,
-				Size:      p.Size,
+				Size:      snapshot.size,
 				Length:    c.pieceLength,
-				Completed: p.Complete,
-				Priority:  int(c.torrent.PieceState(p.Id).Priority),
+				Completed: snapshot.complete,
+				Priority:  priority,
 			}
 		}
 	}
@@ -276,25 +286,21 @@ func (c *Cache) getRemPieces() []*Piece {
 	}
 	ranges = mergeRange(ranges)
 
-	piecesRemove := make([]*Piece, 0)
+	type candidate struct {
+		piece *Piece
+		state pieceSnapshot
+	}
+	candidates := make([]candidate, 0)
 	fill := int64(0)
 
 	// Determine which chunks can be deleted
 	for id, p := range c.getPieces() {
-		if p.Size > 0 {
-			fill += p.memCost()
+		snapshot := p.snapshot()
+		if snapshot.size > 0 {
+			fill += snapshot.cost
 		}
-		if len(ranges) > 0 {
-			if !inRanges(ranges, id) {
-				if p.Size > 0 && !c.isIdInFileBE(ranges, id) {
-					piecesRemove = append(piecesRemove, p)
-				}
-			}
-		} else {
-			// When preloading, clear everything except the beginning and end of the file
-			if p.Size > 0 && !c.isIdInFileBE(ranges, id) {
-				piecesRemove = append(piecesRemove, p)
-			}
+		if snapshot.size > 0 && !snapshot.manual && !inRanges(ranges, id) && !c.isIdInFileBE(ranges, id) {
+			candidates = append(candidates, candidate{p, snapshot})
 		}
 	}
 
@@ -304,21 +310,26 @@ func (c *Cache) getRemPieces() []*Piece {
 	// Complete pieces first, oldest first; a piece still downloading goes last. The torrent
 	// client never re-requests chunks it has received, so evicting their bytes makes a
 	// responsive reader that comes back to them read zeros.
-	sort.Slice(piecesRemove, func(i, j int) bool {
-		if piecesRemove[i].Complete != piecesRemove[j].Complete {
-			return piecesRemove[i].Complete
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].state.complete != candidates[j].state.complete {
+			return candidates[i].state.complete
 		}
-		return piecesRemove[i].Accessed < piecesRemove[j].Accessed
+		return candidates[i].state.accessed < candidates[j].state.accessed
 	})
+	piecesRemove := make([]*Piece, len(candidates))
+	for i, candidate := range candidates {
+		piecesRemove[i] = candidate.piece
+	}
 
 	c.filled = fill
 	return piecesRemove
 }
 
 func (c *Cache) setLoadPriority(ranges []Range) {
+	torr := c.torrent.Load()
 	readers := c.readersSnapshot()
 	pieces := c.getPieces()
-	if len(readers) == 0 || pieces == nil {
+	if torr == nil || len(readers) == 0 || pieces == nil {
 		return
 	}
 	c.muPrio.Lock()
@@ -336,17 +347,20 @@ func (c *Cache) setLoadPriority(ranges []Range) {
 		count := settings.BTsets.ConnectionsLimit / len(readers) // max concurrent loading blocks
 		limit := 0
 		for i := readerPos; i < end && limit < count; i++ {
-			if !pieces[i].Complete {
+			// Completion releases p.mu before any native priority operations.
+			// It includes verified manual pieces as well as ordinary cache data.
+			complete := pieces[i].Completion().Complete
+			if !complete {
 				if i == readerPos {
-					c.torrent.Piece(i).SetPriority(torrent.PiecePriorityNow)
+					torr.Piece(i).SetPriority(torrent.PiecePriorityNow)
 				} else if i == readerPos+1 {
-					c.torrent.Piece(i).SetPriority(torrent.PiecePriorityNext)
+					torr.Piece(i).SetPriority(torrent.PiecePriorityNext)
 				} else if i > readerPos && i <= readerRAHPos {
-					c.torrent.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
-				} else if i > readerRAHPos && i <= readerRAHPos+5 && c.torrent.PieceState(i).Priority != torrent.PiecePriorityHigh {
-					c.torrent.Piece(i).SetPriority(torrent.PiecePriorityHigh)
-				} else if i > readerRAHPos+5 && c.torrent.PieceState(i).Priority != torrent.PiecePriorityNormal {
-					c.torrent.Piece(i).SetPriority(torrent.PiecePriorityNormal)
+					torr.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
+				} else if i > readerRAHPos && i <= readerRAHPos+5 && torr.PieceState(i).Priority != torrent.PiecePriorityHigh {
+					torr.Piece(i).SetPriority(torrent.PiecePriorityHigh)
+				} else if i > readerRAHPos+5 && torr.PieceState(i).Priority != torrent.PiecePriorityNormal {
+					torr.Piece(i).SetPriority(torrent.PiecePriorityNormal)
 				}
 				limit++
 			}
@@ -417,7 +431,8 @@ func (c *Cache) CloseReader(r *Reader) {
 }
 
 func (c *Cache) clearPriority() {
-	if c.torrent == nil {
+	torr := c.torrent.Load()
+	if torr == nil {
 		return
 	}
 	// This used to sleep for a second before clearing priorities. A reader
@@ -436,17 +451,27 @@ func (c *Cache) clearPriority() {
 	ranges = mergeRange(ranges)
 
 	for id := range c.getPieces() {
-		if len(ranges) > 0 {
-			if !inRanges(ranges, id) {
-				if c.torrent.PieceState(id).Priority != torrent.PiecePriorityNone {
-					c.torrent.Piece(id).SetPriority(torrent.PiecePriorityNone)
-				}
-			}
-		} else {
-			if c.torrent.PieceState(id).Priority != torrent.PiecePriorityNone {
-				c.torrent.Piece(id).SetPriority(torrent.PiecePriorityNone)
-			}
+		if id != c.manualIndex && !inRanges(ranges, id) && torr.PieceState(id).Priority != torrent.PiecePriorityNone {
+			torr.Piece(id).SetPriority(torrent.PiecePriorityNone)
 		}
+	}
+}
+
+// SetManualPriority requests one piece at the lowest download priority. The
+// torrent client's playback readers can independently raise that priority.
+func (c *Cache) SetManualPriority(index int) {
+	c.muPrio.Lock()
+	defer c.muPrio.Unlock()
+	torr := c.torrent.Load()
+	if torr == nil || c.isClosed.Load() || index < -1 || index >= c.pieceCount || c.manualIndex == index {
+		return
+	}
+	if c.manualIndex >= 0 {
+		torr.Piece(c.manualIndex).SetPriority(torrent.PiecePriorityNone)
+	}
+	c.manualIndex = index
+	if index >= 0 {
+		torr.Piece(index).SetPriority(torrent.PiecePriorityNormal)
 	}
 }
 

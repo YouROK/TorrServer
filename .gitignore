@@ -8,6 +8,7 @@
 # Torrserver running binary configs
 config.db
 settings.json
+manual-cache/
 
 # Mac suff
 .DS_Store

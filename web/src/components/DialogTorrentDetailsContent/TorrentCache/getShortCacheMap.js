@@ -1,5 +1,6 @@
 export default ({ cacheMap, preloadPiecesAmount, piecesInOneRow }) => {
-  const cacheMapWithoutEmptyBlocks = cacheMap.filter(({ percentage }) => percentage > 0)
+  if (piecesInOneRow < 1) return []
+  const cacheMapWithoutEmptyBlocks = cacheMap.filter(({ percentage, isOnDisk }) => percentage > 0 || isOnDisk)
 
   const getFullAmountOfBlocks = amountOfBlocks =>
     // this function counts existed amount of blocks with extra "empty blocks" to fill the row till the end

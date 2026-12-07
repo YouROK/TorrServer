@@ -2,12 +2,14 @@ import ReactDOM from 'react-dom'
 import { act } from 'react-dom/test-utils'
 
 import fitCacheMap from './fitCacheMap'
+import { diskMarkerColors } from './snakeSettings'
 
 import TorrentCache from './index'
 
 let mockWidth = 1120
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key }) }))
+jest.mock('axios', () => ({ post: jest.fn() }))
 jest.mock('react-measure', () => {
   const React = jest.requireActual('react')
   return ({ onResize, children }) => {
@@ -22,31 +24,8 @@ jest.mock('components/App', () => {
   return { DarkModeContext: React.createContext({ isDarkMode: false }) }
 })
 jest.mock('style/materialUISetup', () => ({ THEME_MODES: { DARK: 'dark', LIGHT: 'light' } }))
-jest.mock('../customHooks', () => {
-  const React = jest.requireActual('react')
-  // same shape as the real hook: one entry per piece of the torrent
-  return {
-    useCreateCacheMap: cache => {
-      const [cacheMap, setCacheMap] = React.useState([])
-      React.useEffect(() => {
-        const { PiecesCount, Pieces, Readers } = cache
-        const map = []
-        for (let i = 0; i < PiecesCount; i++) {
-          const { Size, Length, Priority } = Pieces[i] || {}
-          const piece = { id: i, percentage: (Size / Length) * 100 || 0, priority: Priority || 0 }
-          Readers.forEach(r => {
-            if (i === r.Reader) piece.isReader = true
-            if (i >= r.Start && i < r.End) piece.isReaderRange = true
-          })
-          map.push(piece)
-        }
-        setCacheMap(map)
-      }, [cache])
-      return cacheMap
-    },
-  }
-})
 jest.mock('./style', () => ({
+  ManualDiskLegend: ({ children }) => <div>{children}</div>,
   SnakeWrapper: ({ children }) => <div>{children}</div>,
   ScrollNotification: ({ children }) => <div>{children}</div>,
 }))
@@ -66,7 +45,10 @@ const createContext = canvas => ({
     if (!acceptCanvas(canvas)) throw new DOMException('Canvas is already in error state.')
   }),
   setTransform: jest.fn(),
-  fillRect: jest.fn(() => drawn.fills++),
+  fillRect: jest.fn(function fillRect(x, y) {
+    if (x === 0 && y === 0) drawn.fills++
+    else drawn.markers.push(this.fillStyle)
+  }),
   strokeRect: jest.fn(function strokeRect() {
     drawn.strokes.push(this.strokeStyle)
   }),
@@ -92,7 +74,7 @@ const area = c => c.width * c.height
 
 beforeEach(() => {
   mockWidth = 1120
-  drawn = { fills: 0, strokes: [] }
+  drawn = { fills: 0, strokes: [], markers: [] }
   acceptCanvas = () => true
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -136,12 +118,50 @@ describe('TorrentCache canvas size', () => {
     expect(drawn.fills).toBeLessThan(100000)
   })
 
-  it('keeps the reader marker on a merged cell', () => {
-    render(makeCache(100000, { Readers: [{ Reader: 50000, Start: 49990, End: 50010 }] }))
+  it('keeps reader and disk markers on a merged cell', () => {
+    render(
+      makeCache(100000, {
+        Readers: [{ Reader: 50000, Start: 49990, End: 50010 }],
+        ManualPieces: { 50001: true },
+      }),
+    )
 
     expect(drawn.fills).toBeLessThan(100000)
     expect(drawn.strokes).toContain(READER_COLOR)
+    expect(drawn.markers).toContain(diskMarkerColors.light)
   })
+
+  it.each([0, 10])('waits for space to draw the mini map at width %i', width => {
+    mockWidth = width
+    expect(() => render(makeCache(130, { ManualPieces: { 40: true, 41: true } }), true)).not.toThrow()
+    expect(canvas().height).toBe(0)
+    expect(drawn.fills).toBe(0)
+  })
+
+  it('clears the old canvas when the piece geometry becomes empty', () => {
+    render(makeCache(130, { ManualPieces: { 117: true } }))
+    expect(canvas().height).toBeGreaterThan(0)
+
+    render({})
+    expect(canvas().width).toBe(0)
+    expect(canvas().height).toBe(0)
+  })
+})
+
+it.each([false, true])('updates the disk marker and legend when only disk pieces change (mini=%s)', isMini => {
+  const cache = makeCache(130, { Capacity: 2 * 16384, Pieces: null, Readers: null })
+  render(cache, isMini)
+  expect(drawn.markers).toHaveLength(0)
+  expect(container.textContent).not.toContain('CacheTorrent.diskMapLegend')
+
+  render({ ...cache, ManualPieces: { 117: true } }, isMini)
+  expect(drawn.markers).toContain(diskMarkerColors.light)
+  expect(container.textContent).toContain('CacheTorrent.diskMapLegend')
+
+  drawn.markers = []
+  render({ ...cache, ManualPieces: null }, isMini)
+  expect(drawn.markers).toHaveLength(0)
+  expect(container.textContent).not.toContain('CacheTorrent.diskMapLegend')
 })
 
 describe('TorrentCache when the browser rejects the canvas', () => {

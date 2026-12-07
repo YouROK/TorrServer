@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"server/torrshash"
@@ -36,8 +37,11 @@ type Torrent struct {
 	*torrent.Torrent
 	muTorrent sync.Mutex
 
-	bt    *BTServer
-	cache *torrstor.Cache
+	bt             *BTServer
+	cache          *torrstor.Cache
+	manualActive   atomic.Bool
+	manualRequests atomic.Int32
+	uploadEnabled  bool
 
 	lastTimeSpeed       time.Time
 	DownloadSpeed       float64
@@ -92,6 +96,7 @@ func NewTorrent(spec *torrent.TorrentSpec, bt *BTServer) (*Torrent, error) {
 		return nil, errors.New("BT client not connected")
 	}
 	goTorrent, _, err := bt.client.AddTorrentSpec(spec)
+	uploadEnabled := bt.config != nil && !bt.config.NoUpload
 	bt.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -113,6 +118,7 @@ func NewTorrent(spec *torrent.TorrentSpec, bt *BTServer) (*Torrent, error) {
 	torr.Stat = state.TorrentAdded
 	torr.lastTimeSpeed = time.Now()
 	torr.bt = bt
+	torr.uploadEnabled = uploadEnabled
 	torr.closed = goTorrent.Closed()
 	torr.TorrentSpec = spec
 	torr.AddExpiredTime(timeout)
@@ -143,9 +149,7 @@ func (t *Torrent) WaitInfo() bool {
 
 	select {
 	case <-torrent.GotInfo():
-		if t.TorrentSpec != nil && len(t.TorrentSpec.InfoBytes) == 0 {
-			t.TorrentSpec.InfoBytes = torrent.Metainfo().InfoBytes
-		}
+		var cache *torrstor.Cache
 		if t.bt != nil {
 			// bt.storage is replaced by Connect under bt.mu; snapshot it under the
 			// lock and use the snapshot afterwards, because the storage object keeps
@@ -155,21 +159,35 @@ func (t *Torrent) WaitInfo() bool {
 			storage := t.bt.storage
 			t.bt.mu.RUnlock()
 			if storage != nil {
-				cache := storage.GetCache(t.Hash())
+				cache = storage.GetCache(torrent.InfoHash())
 				if cache == nil {
 					// torrent was dropped while waiting for info: CloseHash already removed the cache
 					return false
 				}
-				t.cache = cache
-				cache.SetTorrent(torrent)
 			}
 		}
-		return true
+		return t.attachCache(torrent, cache)
 	case <-t.closed:
 		return false
 	case <-tm.C:
 		return false
 	}
+}
+
+func (t *Torrent) attachCache(tor *torrent.Torrent, cache *torrstor.Cache) bool {
+	t.muTorrent.Lock()
+	defer t.muTorrent.Unlock()
+	if t.Torrent != tor || t.Stat == state.TorrentClosed {
+		return false
+	}
+	if t.TorrentSpec != nil && len(t.TorrentSpec.InfoBytes) == 0 {
+		t.TorrentSpec.InfoBytes = tor.Metainfo().InfoBytes
+	}
+	if cache != nil {
+		cache.SetTorrent(tor)
+		t.cache = cache
+	}
+	return true
 }
 
 func (t *Torrent) GotInfo() bool {
@@ -244,7 +262,7 @@ func (t *Torrent) progressEvent() {
 		if t.TorrentSpec != nil {
 			log.TLogln("Torrent close by timeout", t.TorrentSpec.InfoHash.HexString())
 		}
-		t.bt.RemoveTorrent(t.Hash())
+		t.close(true)
 		return
 	}
 
@@ -293,13 +311,19 @@ func (t *Torrent) updateRA() {
 }
 
 func (t *Torrent) expired() bool {
-	if t.cache == nil {
+	if t.manualActive.Load() || t.manualRequests.Load() > 0 {
 		return false
 	}
 	t.muTorrent.Lock()
-	stat, expiredTime := t.Stat, t.expiredTime
+	stat, expiredTime, cache := t.Stat, t.expiredTime, t.cache
 	t.muTorrent.Unlock()
-	return t.cache.Readers() == 0 && expiredTime.Before(time.Now()) && (stat == state.TorrentWorking || stat == state.TorrentClosed)
+	if cache == nil || cache.Readers() != 0 || !expiredTime.Before(time.Now()) {
+		return false
+	}
+	if stat == state.TorrentWorking && t.uploadEnabled && t.bt != nil && t.TorrentSpec != nil && t.bt.manual.hasCached(t.TorrentSpec.InfoHash) {
+		return false
+	}
+	return stat == state.TorrentWorking || stat == state.TorrentClosed
 }
 
 func (t *Torrent) Files() []*torrent.File {
@@ -328,11 +352,12 @@ func (t *Torrent) Length() int64 {
 }
 
 func (t *Torrent) NewReader(file *torrent.File) *torrstor.Reader {
-	if t.Stat == state.TorrentClosed {
+	t.muTorrent.Lock()
+	defer t.muTorrent.Unlock()
+	if t.Stat == state.TorrentClosed || t.Torrent != file.Torrent() || t.cache == nil {
 		return nil
 	}
-	reader := t.cache.NewReader(file)
-	return reader
+	return t.cache.NewReader(file)
 }
 
 func (t *Torrent) CloseReader(reader *torrstor.Reader) {
@@ -354,15 +379,28 @@ func (t *Torrent) drop() {
 }
 
 func (t *Torrent) Close() bool {
+	return t.close(false)
+}
+
+// readOnlyReaders must be checked with muTorrent held.
+func (t *Torrent) readOnlyReaders() bool {
+	return settings.ReadOnly && t.cache != nil && t.cache.GetUseReaders() > 0
+}
+
+func (t *Torrent) close(expiring bool) bool {
 	if t == nil {
 		return false
 	}
 	t.muTorrent.Lock()
+	if expiring && (t.manualActive.Load() || t.manualRequests.Load() > 0) {
+		t.muTorrent.Unlock()
+		return false
+	}
 	if t.Stat == state.TorrentClosed {
 		t.muTorrent.Unlock()
 		return true
 	}
-	if settings.ReadOnly && t.cache != nil && t.cache.GetUseReaders() > 0 {
+	if t.readOnlyReaders() {
 		t.muTorrent.Unlock()
 		return false
 	}
@@ -370,9 +408,10 @@ func (t *Torrent) Close() bool {
 	t.muTorrent.Unlock()
 
 	if t.bt != nil {
+		hash := t.Hash()
 		t.bt.mu.Lock()
-		if _, ok := t.bt.torrents[t.Hash()]; ok {
-			delete(t.bt.torrents, t.Hash())
+		if t.bt.torrents[hash] == t {
+			delete(t.bt.torrents, hash)
 		}
 		t.bt.mu.Unlock()
 	}
@@ -470,10 +509,51 @@ func (t *Torrent) Status() *state.TorrentStatus {
 }
 
 func (t *Torrent) CacheState() *cacheSt.CacheState {
-	if t.Torrent != nil && t.cache != nil {
-		st := t.cache.GetState()
+	t.muTorrent.Lock()
+	hasTorrent, cache := t.Torrent != nil, t.cache
+	t.muTorrent.Unlock()
+	if hasTorrent && cache != nil {
+		st := cache.GetState()
 		st.Torrent = t.Status()
 		return st
 	}
 	return nil
+}
+
+// PieceGeometry reports the count, nominal length, and final length even for
+// a saved torrent which has no active cache, if its metadata is known.
+func (t *Torrent) PieceGeometry() (int, int64, int64) {
+	return pieceGeometry(t.knownMetainfo())
+}
+
+func (t *Torrent) knownMetainfo() *metainfo.Info {
+	t.muTorrent.Lock()
+	native := t.Torrent
+	var infoBytes []byte
+	if t.TorrentSpec != nil {
+		infoBytes = t.TorrentSpec.InfoBytes
+	}
+	t.muTorrent.Unlock()
+	if native != nil {
+		if info := native.Info(); info != nil {
+			return info
+		}
+	}
+	if len(infoBytes) != 0 {
+		if info, err := (metainfo.MetaInfo{InfoBytes: infoBytes}).UnmarshalInfo(); err == nil {
+			return &info
+		}
+	}
+	return nil
+}
+
+func pieceGeometry(info *metainfo.Info) (int, int64, int64) {
+	if info == nil {
+		return 0, 0, 0
+	}
+	count := info.NumPieces()
+	if count == 0 || info.PieceLength <= 0 {
+		return 0, 0, 0
+	}
+	return count, info.PieceLength, info.Piece(count - 1).Length()
 }

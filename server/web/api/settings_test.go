@@ -32,7 +32,7 @@ func TestSettingsSetWithoutSetsIsRejected(t *testing.T) {
 	}
 }
 
-func TestSettingsTrackTimecode(t *testing.T) {
+func TestSettingsSetFromLegacyClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/settings", settings)
@@ -52,6 +52,10 @@ func TestSettingsTrackTimecode(t *testing.T) {
 	if err := sets.InitSets(false, false); err != nil {
 		t.Fatal(err)
 	}
+	manualPath := "custom-cache"
+	manualLimit := int64(128 << 20)
+	sets.BTsets.ManualCacheSize = manualLimit
+	sets.BTsets.ManualCachePath = manualPath
 
 	bt := torr.NewBTS()
 	torr.InitApiHelper(bt)
@@ -85,5 +89,8 @@ func TestSettingsTrackTimecode(t *testing.T) {
 	}
 	if !res.TrackTimecode {
 		t.Errorf("res.TrackTimecode = false, want true")
+	}
+	if res.ManualCacheSize != manualLimit || res.ManualCachePath != manualPath {
+		t.Errorf("legacy request changed manual cache settings: size=%d path=%q", res.ManualCacheSize, res.ManualCachePath)
 	}
 }

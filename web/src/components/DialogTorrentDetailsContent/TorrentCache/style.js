@@ -9,6 +9,20 @@ export const ScrollNotification = styled.div`
   align-self: center;
 `
 
+export const ManualDiskLegend = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.85em;
+
+  > span {
+    flex: none;
+    width: 8px;
+    height: 8px;
+  }
+`
+
 export const SnakeWrapper = styled.div`
   ${({ isMini, themeType }) => css`
     ${isMini &&

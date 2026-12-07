@@ -127,19 +127,33 @@ func GetTorrent(hashHex string) *Torrent {
 		tor = tr
 		go func() {
 			log.TLogln("New torrent", tor.Hash())
-			tr, _ := NewTorrent(tor.TorrentSpec, bts)
-			if tr != nil {
-				tr.Title = tor.Title
-				tr.Poster = tor.Poster
-				tr.Data = tor.Data
-				tr.Size = tor.Size
-				tr.Timestamp = tor.Timestamp
-				tr.Category = tor.Category
-				tr.GotInfo()
+			if active, err := bts.activateSavedTorrent(tor); err == nil {
+				active.GotInfo()
 			}
 		}()
 	}
 	return tor
+}
+
+func (bt *BTServer) activateSavedTorrent(saved *Torrent) (*Torrent, error) {
+	bt.savedActivationMu.Lock()
+	defer bt.savedActivationMu.Unlock()
+	// Reapplying metadata to an active native torrent resets its pieces and
+	// download priorities. A status poll can race with manual cache startup.
+	if active := bt.GetTorrent(saved.TorrentSpec.InfoHash); active != nil {
+		return active, nil
+	}
+
+	spec := *saved.TorrentSpec
+	tor, err := NewTorrent(&spec, bt)
+	if err != nil {
+		return nil, err
+	}
+	tor.muTorrent.Lock()
+	tor.Title, tor.Poster, tor.Data = saved.Title, saved.Poster, saved.Data
+	tor.Size, tor.Timestamp, tor.Category = saved.Size, saved.Timestamp, saved.Category
+	tor.muTorrent.Unlock()
+	return tor, nil
 }
 
 func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
@@ -195,9 +209,16 @@ func RemTorrent(hashHex string) {
 	if !ok {
 		return
 	}
+	bt := bts
+	_ = bt.manual.cancelTorrent(hash, func() error {
+		bt.removeTorrentFromDB(hash, hashHex)
+		return nil
+	})
+}
 
+func (bt *BTServer) removeTorrentFromDB(hash metainfo.Hash, hashHex string) {
 	// Download the torrent before deleting it to get the "closed" status
-	torr := bts.GetTorrent(hash)
+	torr := bt.GetTorrent(hash)
 	if torr == nil {
 		// If the torrent isn't in memory, just delete it from the database and the files
 		RemTorrentDB(hash)
@@ -211,7 +232,7 @@ func RemTorrent(hashHex string) {
 	closedChan := torr.closed
 
 	// Clear from memory
-	if bts.RemoveTorrent(hash) {
+	if bt.removeTorrent(hash) {
 		// Waiting for confirmation from the library via the closed channel
 		select {
 		case <-closedChan:
@@ -327,7 +348,11 @@ func SetDefSettings() {
 }
 
 func dropAllTorrent() {
-	for _, torr := range bts.ListTorrents() {
+	bt := bts
+	bt.lifecycleMu.Lock()
+	defer bt.lifecycleMu.Unlock()
+	bt.manual.close()
+	for _, torr := range bt.ListTorrents() {
 		torr.drop()
 		<-torr.closed
 	}

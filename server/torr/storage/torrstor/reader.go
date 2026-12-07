@@ -70,9 +70,21 @@ func (r *Reader) Seek(offset int64, whence int) (n int64, err error) {
 }
 
 func (r *Reader) Read(p []byte) (n int, err error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	err = io.EOF
 	if r.isClosed {
 		return
+	}
+	// The native reader can return the remainder of a shared torrent piece
+	// beyond the end of this file. Keep playback inside the selected file.
+	remaining := r.file.Length() - r.offset
+	if remaining <= 0 {
+		return
+	}
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
 	}
 	if r.file.Torrent() != nil && r.file.Torrent().Info() != nil {
 		r.beginIO()
