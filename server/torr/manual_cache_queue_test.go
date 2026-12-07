@@ -12,6 +12,7 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 
+	"server/torr/state"
 	"server/torr/storage/manualcache"
 	"server/torr/storage/torrstor"
 )
@@ -363,6 +364,42 @@ func waitForCacheRequest(t *testing.T, starts <-chan testedCacheRequest, hash me
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("queued download did not start")
+	}
+}
+
+func TestManualCacheDisconnectCancelsBeforeClosingClient(t *testing.T) {
+	bt := localBTServer(t)
+
+	info := metainfo.Info{Name: "disconnect", Length: 4, PieceLength: 4, Pieces: make([]byte, metainfo.HashSize)}
+	metadata := &metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(info)}
+	spec := torrent.TorrentSpecFromMetaInfo(metadata)
+	owner, err := NewTorrent(spec, bt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := make(chan testedCacheRequest, 1)
+	bt.manual.capacity = 16
+	bt.manual.run = func(ctx context.Context, hash metainfo.Hash, index int, _ func(int64, int64)) error {
+		starts <- testedCacheRequest{hash, index}
+		<-ctx.Done()
+		select {
+		case <-owner.closed:
+			t.Error("client closed before the active job could clean up")
+		default:
+		}
+		return ctx.Err()
+	}
+	if err := bt.manual.enqueue(spec.InfoHash, 1, 1, owner); err != nil {
+		t.Fatal(err)
+	}
+	waitForCacheRequest(t, starts, spec.InfoHash, 1)
+
+	bt.Disconnect()
+	if owner.manualRequests.Load() != 0 || owner.Status().Stat != state.TorrentClosed || bt.GetTorrent(spec.InfoHash) != nil {
+		t.Fatal("disconnect retained an active torrent or a queue pin")
+	}
+	if status, _ := bt.manual.snapshot(spec.InfoHash, 0, 0, 0); status != nil {
+		t.Fatalf("disconnect retained manual cache state: %+v", status)
 	}
 }
 

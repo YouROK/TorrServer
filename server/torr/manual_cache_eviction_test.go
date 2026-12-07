@@ -15,6 +15,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 
+	"server/settings"
 	"server/torr/storage/manualcache"
 	"server/torr/storage/torrstor"
 )
@@ -77,6 +78,9 @@ func TestPlaybackHandlesManualEvictionDuringRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			initTestGlobals(t)
+			oldPath := settings.BTsets.TorrentsSavePath
+			settings.BTsets.TorrentsSavePath = t.TempDir()
+			t.Cleanup(func() { settings.BTsets.TorrentsSavePath = oldPath })
 			const pieceLength = 16 << 10
 			data := bytes.Repeat([]byte{0x71}, pieceLength)
 			info := metainfo.Info{Name: "eviction.bin", Length: pieceLength, PieceLength: pieceLength}
@@ -88,7 +92,11 @@ func TestPlaybackHandlesManualEvictionDuringRead(t *testing.T) {
 			meta := metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(info)}
 			hash := meta.HashInfoBytes()
 			config := manualCachePeerConfig()
-			seed, seeded, _ := startManualCacheTestSeed(t, config, &meta, data)
+			var seed *torrent.Client
+			var seeded *torrent.Torrent
+			if tc.withPeer {
+				seed, seeded, _ = startManualCacheTestSeed(t, config, &meta, data)
+			}
 			store, err := manualcache.Open(t.TempDir(), pieceLength)
 			if err != nil {
 				t.Fatal(err)
@@ -171,11 +179,12 @@ func TestPlaybackHandlesManualEvictionDuringRead(t *testing.T) {
 				t.Fatal("the first torrent's piece was not evicted")
 			}
 			flush()
+			if !tc.withPeer {
+				cancel()
+			}
 			gate.open()
 			if tc.withPeer {
 				tor.AddClientPeer(seed)
-			} else {
-				cancel()
 			}
 			select {
 			case result := <-results:
@@ -184,18 +193,18 @@ func TestPlaybackHandlesManualEvictionDuringRead(t *testing.T) {
 						t.Fatalf("read recovery returned %d bytes: %v", len(result.data), result.err)
 					}
 				} else if !errors.Is(result.err, context.Canceled) || len(result.data) != 0 {
-					t.Fatalf("canceled read returned %d bytes: %v", len(result.data), result.err)
+					stats := tor.Stats()
+					t.Fatalf("canceled read returned %d bytes (matches cached content: %t, ordinary cache: %d bytes, downloaded: %d bytes): %v",
+						len(result.data), bytes.Equal(result.data, data), cache.GetState().Filled, stats.BytesReadUsefulData.Int64(), result.err)
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("native reader stalled after eviction")
 			}
-			stats := seeded.Stats()
-			var wantSent int64
-			if tc.withPeer {
-				wantSent = pieceLength
-			}
-			if sent := stats.BytesWrittenData.Int64(); sent != wantSent {
-				t.Fatalf("peer sent %d bytes after eviction, want %d", sent, wantSent)
+			if seeded != nil {
+				stats := seeded.Stats()
+				if sent := stats.BytesWrittenData.Int64(); sent != pieceLength {
+					t.Fatalf("peer sent %d bytes after eviction, want %d", sent, pieceLength)
+				}
 			}
 			if tor.PieceState(0).Complete != tc.withPeer || store.Has(hash, 0, pieceLength) {
 				t.Fatal("native completion or ordinary fallback storage is incorrect")

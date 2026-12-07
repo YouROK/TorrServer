@@ -11,6 +11,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 
+	"server/settings"
 	"server/torr/storage/manualcache"
 )
 
@@ -123,6 +124,48 @@ func TestManualPieceCopiesVerifiedRegularData(t *testing.T) {
 	}
 }
 
+func TestEvictedPieceStaysIncompleteWhenVerificationFinishes(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		data := []byte("verified before eviction")
+		cache, store, hash, _ := openManualPieceTest(t, data)
+		piece := cache.getPieces()[0]
+		if manual {
+			download, err := store.Begin(hash, map[int]int64{0: int64(len(data))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cache.BeginManualPiece(0, download); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := piece.WriteAt(data, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := piece.MarkComplete(); err != nil {
+				t.Fatal(err)
+			}
+			if err := download.End(); err != nil {
+				t.Fatal(err)
+			}
+			verifyPieceBytes(t, piece, data)
+			if err := store.Clear(hash); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := piece.WriteAt(data, 0); err != nil {
+				t.Fatal(err)
+			}
+			verifyPieceBytes(t, piece, data)
+			piece.Release()
+		}
+		if err := piece.MarkComplete(); err != nil {
+			t.Fatal(err)
+		}
+		if piece.Completion().Complete {
+			t.Fatalf("native verification marked an evicted piece complete (manual=%t)", manual)
+		}
+	}
+}
+
 func TestManualHashFailureInvalidatesDiskCopy(t *testing.T) {
 	data := []byte("correct bytes")
 	corrupt := bytes.Repeat([]byte("x"), len(data))
@@ -208,6 +251,67 @@ func TestCancelManualPiecePreservesOnlyReceivedBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyPieceBytes(t, p, data)
+}
+
+func TestCanceledManualTailDoesNotBecomeCompleteAfterDiskReopen(t *testing.T) {
+	initTestSettings(t)
+	oldUseDisk, oldPath := settings.BTsets.UseDisk, settings.BTsets.TorrentsSavePath
+	t.Cleanup(func() { settings.BTsets.UseDisk, settings.BTsets.TorrentsSavePath = oldUseDisk, oldPath })
+	settings.BTsets.UseDisk, settings.BTsets.TorrentsSavePath = true, t.TempDir()
+	data := []byte("piece head and tail")
+	const tailOffset = 11
+	cache, store, hash, _ := openManualPieceTest(t, data)
+	download, err := store.Begin(hash, map[int]int64{0: int64(len(data))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.BeginManualPiece(0, download); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.getPieces()[0].WriteAt(data[tailOffset:], tailOffset); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.EndManualPiece(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := download.End(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() *Cache {
+		t.Helper()
+		impl, err := cache.storage.OpenTorrent(cache.info, hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened := impl.(*Cache)
+		t.Cleanup(func() { _ = opened.Close() })
+		return opened
+	}
+	reopened := reopen()
+	piece := reopened.getPieces()[0]
+	if completion := piece.Completion(); completion.Ok || completion.Complete {
+		t.Fatalf("unverified tail was advertised as complete: %+v", completion)
+	}
+	if n, err := piece.ReadAt(make([]byte, len(data)), 0); n != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read %d bytes of a sparse piece: %v", n, err)
+	}
+	if _, err := piece.WriteAt(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := piece.MarkComplete(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	piece = reopen().getPieces()[0]
+	verifyPieceBytes(t, piece, data)
+	if !piece.Completion().Complete {
+		t.Fatal("the verified piece was not recovered after disk reopen")
+	}
 }
 
 type rejectingManualWriter struct{ storage.PieceImpl }

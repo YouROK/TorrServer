@@ -39,8 +39,8 @@ func TestSavedTorrentReactivationKeepsManualPriority(t *testing.T) {
 
 	info := metainfo.Info{Name: "manual-cache", Length: pieceLength, PieceLength: pieceLength, Pieces: make([]byte, metainfo.HashSize)}
 	metadata := &metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(info)}
-	saved := &Torrent{TorrentSpec: torrent.TorrentSpecFromMetaInfo(metadata)}
-	active, err := bt.activateSavedTorrent(saved)
+	spec := torrent.TorrentSpecFromMetaInfo(metadata)
+	active, err := NewTorrent(spec, bt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,15 +49,22 @@ func TestSavedTorrentReactivationKeepsManualPriority(t *testing.T) {
 	}
 	active.cache.SetManualPriority(0)
 
-	reopened, err := bt.activateSavedTorrent(saved)
+	reopened, err := bt.activateSavedTorrent(context.Background(), spec.InfoHash)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reopened != active {
 		t.Fatal("saved torrent did not reuse the active torrent")
 	}
+	addedAgain, err := NewTorrent(spec, bt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addedAgain != active {
+		t.Fatal("duplicate add did not reuse the active torrent")
+	}
 	if priority := active.PieceState(0).Priority; priority != torrent.PiecePriorityNormal {
-		t.Fatalf("reactivating the saved torrent left priority %v, want normal", priority)
+		t.Fatalf("adding the active torrent again left priority %v, want normal", priority)
 	}
 }
 
@@ -73,6 +80,8 @@ func TestSharedClientManualCacheDownloadsStreamsAndSeeds(t *testing.T) {
 
 func testSharedClientManualCache(t *testing.T, useDisk bool) {
 	initTestGlobals(t)
+	oldUseDisk, oldPath := settings.BTsets.UseDisk, settings.BTsets.TorrentsSavePath
+	t.Cleanup(func() { settings.BTsets.UseDisk, settings.BTsets.TorrentsSavePath = oldUseDisk, oldPath })
 	settings.BTsets.UseDisk = useDisk
 	settings.BTsets.TorrentsSavePath = t.TempDir()
 	const pieceLength = 16 << 10

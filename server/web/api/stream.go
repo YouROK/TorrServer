@@ -11,7 +11,6 @@ import (
 	"server/torrshash"
 
 	"server/torr"
-	"server/torr/state"
 	"server/web/api/utils"
 
 	"github.com/anacrolix/torrent"
@@ -138,13 +137,14 @@ func stream(c *gin.Context) {
 	}
 
 	tor := torr.GetTorrent(spec.InfoHash.HexString())
-	if tor != nil {
+	fromLibrary := tor != nil && tor.InDB()
+	if fromLibrary {
 		title = tor.Title
 		poster = tor.Poster
 		data = tor.Data
 		category = tor.Category
 	}
-	if tor == nil || tor.Stat == state.TorrentInDB {
+	if tor == nil || fromLibrary {
 		tor, err = torr.AddTorrent(spec, title, poster, data, category)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": fmt.Errorf("error adding torrent: %v", err).Error()})
@@ -157,9 +157,7 @@ func stream(c *gin.Context) {
 		return
 	}
 
-	if tor.Title == "" {
-		tor.Title = tor.Name()
-	}
+	tor.SetTitleIfEmpty("")
 
 	// save to db
 	if save {
@@ -192,13 +190,14 @@ func stream(c *gin.Context) {
 	} else
 	// return m3u if query
 	if m3u {
+		status := tor.Status()
 		name := strings.ReplaceAll(c.Param("fname"), `/`, "") // strip starting / from param
 		if name == "" {
-			name = tor.Name() + ".m3u"
+			name = status.Name + ".m3u"
 		} else if !strings.HasSuffix(strings.ToLower(name), ".m3u") && !strings.HasSuffix(strings.ToLower(name), ".m3u8") {
 			name += ".m3u"
 		}
-		m3ulist := "#EXTM3U\n" + getM3uList(tor.Status(), mediaBaseURL(c), fromlast, indexStr)
+		m3ulist := "#EXTM3U\n" + getM3uList(status, mediaBaseURL(c), fromlast, indexStr)
 		sendM3U(c, name, tor.Hash().HexString(), m3ulist)
 		return
 	} else
@@ -265,22 +264,17 @@ func streamNoAuth(c *gin.Context) {
 		return
 	}
 
-	if title == "" {
-		title = tor.Title
-	}
-
-	if poster == "" {
-		poster = tor.Poster
-	}
-
-	if category == "" {
-		category = tor.Category
-	}
-
-	data := tor.Data
-
-	if tor.Stat == state.TorrentInDB {
-		tor, err = torr.AddTorrent(spec, title, poster, data, category)
+	if tor.InDB() {
+		if title == "" {
+			title = tor.Title
+		}
+		if poster == "" {
+			poster = tor.Poster
+		}
+		if category == "" {
+			category = tor.Category
+		}
+		tor, err = torr.AddTorrent(spec, title, poster, tor.Data, category)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": fmt.Errorf("error adding torrent: %v", err).Error()})
 			return
@@ -312,13 +306,14 @@ func streamNoAuth(c *gin.Context) {
 	}
 	// return m3u if query
 	if m3u {
+		status := tor.Status()
 		name := strings.ReplaceAll(c.Param("fname"), `/`, "") // strip starting / from param
 		if name == "" {
-			name = tor.Name() + ".m3u"
+			name = status.Name + ".m3u"
 		} else if !strings.HasSuffix(strings.ToLower(name), ".m3u") && !strings.HasSuffix(strings.ToLower(name), ".m3u8") {
 			name += ".m3u"
 		}
-		m3ulist := "#EXTM3U\n" + getM3uList(tor.Status(), mediaBaseURL(c), fromlast, indexStr)
+		m3ulist := "#EXTM3U\n" + getM3uList(status, mediaBaseURL(c), fromlast, indexStr)
 		sendM3U(c, name, tor.Hash().HexString(), m3ulist)
 		return
 	} else

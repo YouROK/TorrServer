@@ -125,7 +125,7 @@ func (p *piece) ReadAt(b []byte, off int64) (int, error) {
 		return 0, fs.ErrNotExist
 	}
 	if s.entries[p.key].matches(p.length) {
-		return s.readComplete(p.key, b, off)
+		return s.readComplete(p.key, p.length, b, off)
 	}
 	if _, ok := d.staged[p.key.index]; !ok {
 		return 0, fs.ErrNotExist
@@ -179,6 +179,13 @@ func (p *piece) openStage() (*os.File, error) {
 	if reserved == 0 {
 		// The empty file can be opened before eviction. Reserve the whole piece before writing its first byte.
 		d.staged[p.key.index] = 0
+		// This key can still have an invalid or wrong-sized completed file.
+		// Reclaim that space before evicting unrelated pieces.
+		if _, exists := s.entries[p.key]; exists {
+			if err := s.remove(p.key); err != nil {
+				return nil, errors.Join(err, file.Close(), d.discardStage(p.key))
+			}
+		}
 		kept := d.selected
 		if d.rolling {
 			kept = nil

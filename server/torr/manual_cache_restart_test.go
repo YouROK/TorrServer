@@ -3,6 +3,8 @@ package torr
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,12 +12,22 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 
+	"server/settings"
 	"server/torr/storage/manualcache"
 	"server/torr/storage/torrstor"
 )
 
 func TestManualCacheRestartReadsSharedBoundaryWithoutPeers(t *testing.T) {
 	initTestGlobals(t)
+	oldPath, oldSettings := settings.Path, settings.BTsets
+	settings.Path = t.TempDir()
+	if err := settings.InitSets(false, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		settings.CloseDB()
+		settings.Path, settings.BTsets = oldPath, oldSettings
+	})
 	const pieceLength = 16 << 10
 	data := bytes.Repeat([]byte("persisted boundary "), 3*pieceLength)
 	data = data[:3*pieceLength]
@@ -29,6 +41,8 @@ func TestManualCacheRestartReadsSharedBoundaryWithoutPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata := metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(info)}
+	hash := metadata.HashInfoBytes()
+	settings.AddTorrent(&settings.TorrentDB{TorrentSpec: &torrent.TorrentSpec{InfoHash: hash}, Title: "Saved magnet"})
 	directory := t.TempDir()
 	config := manualCachePeerConfig()
 	seed, _, stopSeed := startManualCacheTestSeed(t, config, &metadata, data)
@@ -50,23 +64,32 @@ func TestManualCacheRestartReadsSharedBoundaryWithoutPeers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
-			tor, err := client.AddTorrent(&metadata)
+			bt := NewBTS()
+			bt.client, bt.storage = client, backing
+			defer bt.Disconnect()
+			owner, err := NewTorrent(&torrent.TorrentSpec{InfoHash: hash}, bt)
 			if err != nil {
 				t.Fatal(err)
 			}
-			<-tor.GotInfo()
-			cache := backing.GetCache(tor.InfoHash())
-			cache.SetTorrent(tor)
+			tor := owner.Torrent
 			if pass == 0 {
+				if tor.Info() != nil {
+					t.Fatal("the saved magnet already has metadata")
+				}
 				tor.AddClientPeer(seed)
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				if err := downloadToManualCache(ctx, tor, cache, store, 1, 2*pieceLength, 8*time.Second, func(int64, int64) {}); err != nil {
+				if err := runManualCacheJob(ctx, owner, tor, backing, store, 1, 2*pieceLength, 8*time.Second, func(int64, int64) {}); err != nil {
 					t.Fatal(err)
+				}
+				if saved := GetTorrentDB(hash); saved == nil || saved.Title != "Saved magnet" || !bytes.Equal(saved.InfoBytes, metadata.InfoBytes) {
+					t.Fatal("download did not preserve the learned metadata in the library")
 				}
 				stopSeed()
 			} else {
+				if tor.Info() == nil {
+					t.Fatal("reopened magnet could not load its saved metadata without a peer")
+				}
 				for index := range info.NumPieces() {
 					if got, want := tor.PieceState(index).Complete, index < 2; got != want {
 						t.Fatalf("reopened native piece %d complete=%v, want %v", index, got, want)
@@ -77,16 +100,30 @@ func TestManualCacheRestartReadsSharedBoundaryWithoutPeers(t *testing.T) {
 				if fileBytes[1] != pieceLength+13 || fileBytes[2] != pieceLength-13 {
 					t.Fatalf("shared boundary counted incorrectly: %v", fileBytes)
 				}
-				readSharedCacheFile(t, cache, tor.Files()[0], data[:pieceLength+13])
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/stream", nil)
+				req.Header.Set("Range", "bytes=16391-16396")
+				resp := httptest.NewRecorder()
+				if err := owner.Stream(1, req, resp); err != nil || resp.Code != http.StatusPartialContent ||
+					!bytes.Equal(resp.Body.Bytes(), data[16391:16397]) {
+					t.Fatalf("offline range returned status=%d bytes=%q error=%v", resp.Code, resp.Body.Bytes(), err)
+				}
 				stats := tor.Stats()
 				if received := stats.BytesReadUsefulData.Int64(); received != 0 {
 					t.Fatalf("offline disk playback received %d bytes from peers", received)
 				}
-				if filled := cache.GetState().Filled; filled != 0 {
+				if filled := backing.GetCache(hash).GetState().Filled; filled != 0 {
 					t.Fatalf("offline disk playback filled ordinary cache with %d bytes", filled)
 				}
 			}
 		}()
+		if pass == 0 {
+			settings.CloseDB()
+			if err := settings.InitSets(false, false); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

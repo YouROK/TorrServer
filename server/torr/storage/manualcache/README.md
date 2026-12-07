@@ -19,8 +19,10 @@ uses disk pieces and downloads missing data through the regular cache. The same
 BitTorrent client also reuses verified regular pieces and can seed disk pieces
 while the torrent remains active and uploading is enabled.
 
-Completed pieces survive client/server restarts. Unfinished `.part` files are
-discarded when the store opens. Restarting the client clears the queue. Removing
+Completed pieces survive client/server restarts. A saved magnet keeps the
+metadata learned during manual caching so cached ranges are playable without
+peers after a restart. Unfinished `.part` files are discarded when the store
+opens. Restarting the client clears the queue. Removing
 a torrent cancels its jobs but keeps verified pieces until eviction or explicit
 clearing. **Clear cache** asks for confirmation, cancels that torrent's active and
 waiting jobs, and deletes its manual pieces; other torrents continue normally.
@@ -28,8 +30,9 @@ Applying a smaller limit trims the store during the settings-induced restart.
 
 ## Capacity and eviction
 
-The cache evicts pieces that have not been read for the longest time. Pieces of
-the active selection are protected when that selection fits the limit. A larger
+The cache evicts pieces that have not been read for the longest time and saves
+that order on clean shutdown. Pieces of the active selection are protected when
+that selection fits the limit. A larger
 file is processed completely using rolling eviction, so its retained percentage
 can remain below 100% after the job finishes. An individual torrent piece must
 fit the limit. Job progress measures processing of the selected pieces; file

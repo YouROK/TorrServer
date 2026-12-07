@@ -43,7 +43,7 @@ func (t *Torrent) Stream(fileID int, req *http.Request, resp http.ResponseWriter
 	streamID := atomic.AddInt32(&activeStreams, 1)
 	defer atomic.AddInt32(&activeStreams, -1)
 	// Stream disconnect timeout (same as torrent)
-	streamTimeout := sets.BTsets.TorrentDisconnectTimeout
+	streamTimeout := int(t.disconnectTimeout / time.Second)
 
 	if !t.GotInfo() {
 		http.NotFound(resp, req)
@@ -96,13 +96,13 @@ func (t *Torrent) Stream(fileID int, req *http.Request, resp http.ResponseWriter
 	defer t.CloseReader(reader)
 	// A read waiting on peers must end when the HTTP connection closes.
 	reader.SetContext(req.Context())
-	if sets.BTsets.ResponsiveMode {
+	if t.responsiveMode {
 		reader.SetResponsive()
 	}
 	// Log connection
 	host, port, clerr := net.SplitHostPort(req.RemoteAddr)
 
-	if sets.BTsets.EnableDebug {
+	if t.debug {
 		if clerr != nil {
 			log.Printf("[Stream:%d] Connect client (Active streams: %d)", streamID, atomic.LoadInt32(&activeStreams))
 		} else {
@@ -173,9 +173,9 @@ func (t *Torrent) Stream(fileID int, req *http.Request, resp http.ResponseWriter
 	// }
 	// http.ServeContent(wrappedResp, req, file.Path(), time.Unix(t.Timestamp, 0), reader)
 
-	http.ServeContent(resp, req, file.Path(), time.Unix(t.Timestamp, 0), newBufferedStreamReader(reader, 1<<20))
+	http.ServeContent(resp, req, file.Path(), time.Unix(st.Timestamp, 0), newBufferedStreamReader(reader, 1<<20))
 
-	if sets.BTsets.EnableDebug {
+	if t.debug {
 		if clerr != nil {
 			log.Printf("[Stream:%d] Disconnect client", streamID)
 		} else {

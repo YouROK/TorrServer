@@ -47,7 +47,13 @@ func listenForManualEvictions(store *manualcache.Store, client *torrent.Client) 
 				select {
 				case <-tor.GotInfo():
 					if change.index >= 0 && change.index < tor.NumPieces() {
-						tor.Piece(change.index).UpdateCompletion()
+						piece := tor.Piece(change.index)
+						piece.UpdateCompletion()
+						// A manual copy can hide an unchecked regular disk
+						// file when the torrent first opens.
+						if !tor.PieceState(change.index).Ok {
+							piece.VerifyData()
+						}
 					}
 				default:
 				}

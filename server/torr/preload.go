@@ -21,9 +21,12 @@ func (t *Torrent) Preload(index int, size int64) {
 	if size <= 0 {
 		return
 	}
+	t.muTorrent.Lock()
 	t.PreloadSize = size
+	gettingInfo := t.Stat == state.TorrentGettingInfo
+	t.muTorrent.Unlock()
 
-	if t.Stat == state.TorrentGettingInfo {
+	if gettingInfo {
 		if !t.WaitInfo() {
 			return
 		}
@@ -36,8 +39,7 @@ func (t *Torrent) Preload(index int, size int64) {
 		t.muTorrent.Unlock()
 		return
 	}
-	// drop() (Close, "drop all torrents" in SetSettings) sets t.Torrent to nil at any moment,
-	// and "drop all torrents" leaves Stat as is. Use only this pointer below: it stays valid after Drop.
+	// Keep using this native handle if a concurrent close clears t.Torrent.
 	torrent := t.Torrent
 	t.Stat = state.TorrentPreload
 	t.muTorrent.Unlock()
@@ -47,10 +49,9 @@ func (t *Torrent) Preload(index int, size int64) {
 		if t.Stat == state.TorrentPreload {
 			t.Stat = state.TorrentWorking
 		}
-		t.muTorrent.Unlock()
-		// Очистка по окончании прелоада
 		t.BitRate = ""
 		t.DurationSeconds = 0
+		t.muTorrent.Unlock()
 	}()
 
 	file := t.findFileIndex(torrent, index)
@@ -66,10 +67,7 @@ func (t *Torrent) Preload(index int, size int64) {
 		return
 	}
 
-	timeout := time.Second * time.Duration(settings.BTsets.TorrentDisconnectTimeout)
-	if timeout > time.Minute {
-		timeout = time.Minute
-	}
+	timeout := min(t.disconnectTimeout, time.Minute)
 
 	// Create a stop channel for the logging goroutine
 	logStopChan := make(chan struct{})
@@ -85,6 +83,7 @@ func (t *Torrent) Preload(index int, size int64) {
 			case <-ticker.C:
 				t.muTorrent.Lock()
 				stat := t.Stat
+				loaded, target, speed := t.PreloadedBytes, t.PreloadSize, t.DownloadSpeed
 				t.muTorrent.Unlock()
 
 				if stat != state.TorrentPreload {
@@ -92,9 +91,9 @@ func (t *Torrent) Preload(index int, size int64) {
 				}
 				st := torrent.Stats()
 				statStr := fmt.Sprint(file.Torrent().InfoHash().HexString(), " ",
-					utils2.Format(float64(t.PreloadedBytes)), " / ",
-					utils2.Format(float64(t.PreloadSize)), " Speed: ",
-					utils2.Format(t.DownloadSpeed), " Peers: ",
+					utils2.Format(float64(loaded)), " / ",
+					utils2.Format(float64(target)), " Speed: ",
+					utils2.Format(speed), " Peers: ",
 					st.ActivePeers, " / ",
 					st.TotalPeers, " [ Seeds: ",
 					st.ConnectedSeeders, " ]")
@@ -109,8 +108,10 @@ func (t *Torrent) Preload(index int, size int64) {
 	if ffprobe.Exists() {
 		link := settings.LoopbackBaseURL() + "/play/" + torrent.InfoHash().HexString() + "/" + strconv.Itoa(index)
 		if data, err := ffprobe.ProbeUrl(link); err == nil {
+			t.muTorrent.Lock()
 			t.BitRate = data.Format.BitRate
 			t.DurationSeconds = data.Format.DurationSeconds
+			t.muTorrent.Unlock()
 		}
 	}
 

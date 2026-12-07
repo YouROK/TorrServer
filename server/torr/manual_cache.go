@@ -26,6 +26,7 @@ var (
 	ErrManualCacheUnavailable     = errors.New("manual cache is unavailable")
 	ErrManualCacheNotQueued       = errors.New("the file is not waiting in the manual cache queue")
 	errManualPieceHandoff         = errors.New("could not preserve the torrent's partially written piece")
+	errManualPieceStalled         = errors.New("manual cache download stalled waiting for torrent data")
 )
 
 type manualCacheService struct {
@@ -85,16 +86,19 @@ func (m *manualCacheService) close() {
 	defer m.operations.Unlock()
 	m.mu.Lock()
 	store, job, stopNotify := m.store, m.job, m.stopNotify
+	if job != nil {
+		job.cancel()
+	}
 	for _, pending := range m.pending {
 		m.releaseJobLocked(pending)
 	}
 	m.pending, m.results, m.resultOrder, m.whole = nil, nil, nil, nil
-	m.directory, m.store, m.job = "", nil, nil
+	m.directory, m.store = "", nil
+	m.capacity, m.idleTimeout = 0, 0
 	m.storage, m.client, m.stopNotify = nil, nil, nil
 	m.flushNotify, m.run = nil, nil
 	m.mu.Unlock()
 	if job != nil {
-		job.cancel()
 		<-job.done
 	}
 	if store != nil {
@@ -162,8 +166,7 @@ func (m *manualCacheService) snapshot(hash metainfo.Hash, pieceCount int, pieceL
 	}
 	status.Capacity = m.capacity
 	if store != nil {
-		status.Cached, pieces = store.Snapshot(hash, pieceCount, pieceLength, lastLength)
-		status.Used, status.Capacity, status.Evicted = store.Usage()
+		status.Cached, pieces, status.Used, status.Capacity, status.Evicted = store.SnapshotWithUsage(hash, pieceCount, pieceLength, lastLength)
 	}
 	if !status.Running && len(status.Queued) == 0 && status.Cached == 0 &&
 		status.Loaded == 0 && status.Target == 0 && status.Error == "" && status.Capacity == 0 {
@@ -179,24 +182,23 @@ func ManualCacheStatus(hashHex string) *cacheState.ManualCacheStatus {
 
 func ManualCacheSnapshot(hashHex string, pieceCount int, pieceLength, lastLength int64) (*cacheState.ManualCacheStatus, map[int]bool) {
 	hash, ok := hashFromHex(hashHex)
-	if !ok || bts == nil {
+	bt := bts.Load()
+	if !ok || bt == nil {
 		return nil, nil
 	}
-	return bts.manual.snapshot(hash, pieceCount, pieceLength, lastLength)
+	return bt.manual.snapshot(hash, pieceCount, pieceLength, lastLength)
 }
 
 // IncludeManualCache adds the manual disk cache snapshot to a cache response.
 func (t *Torrent) IncludeManualCache(st *cacheState.CacheState) {
 	bt := t.bt
 	if bt == nil {
-		bt = bts
+		bt = bts.Load()
 	}
 	if bt == nil {
 		return
 	}
-	t.muTorrent.Lock()
 	hash := t.Hash()
-	t.muTorrent.Unlock()
 
 	info := t.knownMetainfo()
 	pieceCount, pieceLength, lastLength := pieceGeometry(info)
@@ -220,7 +222,7 @@ func ClearManualCache(hashHex string) error {
 	if !ok {
 		return ErrManualCacheTorrentNotFound
 	}
-	bt := bts
+	bt := bts.Load()
 	if bt == nil {
 		return ErrManualCacheUnavailable
 	}
@@ -263,7 +265,7 @@ func StartManualCache(hashHex string, index int) error {
 	if !ok {
 		return ErrManualCacheTorrentNotFound
 	}
-	bt := bts
+	bt := bts.Load()
 	if bt == nil {
 		return ErrManualCacheUnavailable
 	}
@@ -308,10 +310,11 @@ func MoveManualCache(hashHex string, index int, direction string) error {
 	if index <= 0 || direction != "up" && direction != "down" {
 		return os.ErrInvalid
 	}
-	if bts == nil {
+	bt := bts.Load()
+	if bt == nil {
 		return ErrManualCacheUnavailable
 	}
-	return bts.manual.move(hash, index, direction)
+	return bt.manual.move(hash, index, direction)
 }
 
 func (bt *BTServer) runManualCacheRequest(ctx context.Context, hash metainfo.Hash, index int, progress func(int64, int64)) error {
@@ -320,20 +323,17 @@ func (bt *BTServer) runManualCacheRequest(ctx context.Context, hash metainfo.Has
 	}
 	owner := bt.GetTorrent(hash)
 	if owner == nil {
-		saved := GetTorrentDB(hash)
-		if saved == nil || saved.TorrentSpec == nil {
-			return ErrManualCacheTorrentNotFound
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		var err error
-		owner, err = bt.activateSavedTorrent(saved)
+		owner, err = bt.activateSavedTorrent(ctx, hash)
 		if err != nil {
 			return err
 		}
 	}
 	owner.muTorrent.Lock()
+	if err := ctx.Err(); err != nil {
+		owner.muTorrent.Unlock()
+		return err
+	}
 	native := owner.Torrent
 	if native == nil || owner.Stat == state.TorrentClosed {
 		owner.muTorrent.Unlock()
@@ -380,6 +380,7 @@ func runManualCacheJob(ctx context.Context, owner *Torrent, tor *torrent.Torrent
 	if cache == nil || !owner.attachCache(tor, cache) {
 		return errors.New("torrent closed during manual cache download")
 	}
+	settings.SaveTorrentMetadata(tor.InfoHash(), tor.Metainfo().InfoBytes)
 	owner.muTorrent.Lock()
 	if owner.Stat == state.TorrentAdded || owner.Stat == state.TorrentGettingInfo {
 		owner.Stat = state.TorrentWorking
@@ -396,11 +397,14 @@ func runManualCacheJob(ctx context.Context, owner *Torrent, tor *torrent.Torrent
 }
 
 func waitManualCacheInfo(ctx context.Context, tor *torrent.Torrent, idleTimeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	metadataTimeout := time.NewTimer(idleTimeout)
 	defer metadataTimeout.Stop()
 	select {
 	case <-tor.GotInfo():
-		metadataTimeout.Stop()
+		return ctx.Err()
 	case <-tor.Closed():
 		return errors.New("torrent closed during manual cache download")
 	case <-metadataTimeout.C:
@@ -408,7 +412,6 @@ func waitManualCacheInfo(ctx context.Context, tor *torrent.Torrent, idleTimeout 
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return nil
 }
 
 func downloadToManualCache(ctx context.Context, tor *torrent.Torrent, cache *torrstor.Cache, store *manualcache.Store,
@@ -468,13 +471,11 @@ func cacheManualPiece(ctx context.Context, tor *torrent.Torrent, cache *torrstor
 	}
 	changes := tor.SubscribePieceStateChanges()
 	defer changes.Close()
+	lastWrite := time.Now()
 	cache.SetManualPriority(index)
-	ticker := time.NewTicker(min(5*time.Second, idleTimeout))
-	defer ticker.Stop()
+	timer := time.NewTimer(idleTimeout)
+	defer timer.Stop()
 	closed := tor.Closed()
-	lastProgress := time.Now()
-	stats := tor.Stats()
-	lastRead := stats.BytesReadUsefulData.Int64()
 	for !store.Has(tor.InfoHash(), index, length) {
 		select {
 		case <-ctx.Done():
@@ -487,14 +488,19 @@ func cacheManualPiece(ctx context.Context, tor *torrent.Torrent, cache *torrstor
 			if !ok {
 				return errors.New("torrent closed during manual cache download")
 			}
-		case now := <-ticker.C:
-			stats := tor.Stats()
-			read := stats.BytesReadUsefulData.Int64()
-			if read != lastRead {
-				lastProgress, lastRead = now, read
-			} else if now.Sub(lastProgress) >= idleTimeout {
-				return errors.New("manual cache download stalled waiting for torrent data")
+		case <-timer.C:
+			if written := cache.ManualPieceLastWrite(index); written.After(lastWrite) {
+				lastWrite = written
 			}
+			remaining := time.Until(lastWrite.Add(idleTimeout))
+			if remaining <= 0 {
+				// Verification can finish as the timer fires.
+				if store.Has(tor.InfoHash(), index, length) {
+					return nil
+				}
+				return errManualPieceStalled
+			}
+			timer.Reset(remaining)
 		}
 	}
 	return nil

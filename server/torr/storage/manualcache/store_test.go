@@ -272,6 +272,68 @@ func TestReopenWithSmallerLimitEvictsOldCompletedPieces(t *testing.T) {
 	}
 }
 
+func TestReopenWithSmallerLimitKeepsRecentlyReadPiece(t *testing.T) {
+	path := t.TempDir()
+	s := openTestStore(t, path, 8)
+	hash := metainfo.HashBytes([]byte(t.Name()))
+	d, err := s.Begin(hash, map[int]int64{0: 4, 1: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range 2 {
+		publishTestPiece(t, d, index, "data")
+		name := filepath.Join(path, directory, (pieceKey{hash, index}).filename(completeSuffix))
+		stamp := time.Unix(1_700_000_000+int64(index), 0)
+		if err := os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.End(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadPieceAt(hash, 0, 4, make([]byte, 4), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path, 4)
+	if !s.Has(hash, 0, 4) || s.Has(hash, 1, 4) {
+		t.Fatal("reducing the limit after playback evicted the most recently read piece")
+	}
+}
+
+func TestReplaceWrongSizedPieceWithoutEvictingValidPiece(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), 8)
+	hash := metainfo.HashBytes([]byte(t.Name()))
+	d, err := s.Begin(hash, map[int]int64{0: 3, 1: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishTestPiece(t, d, 1, "cold")
+	publishTestPiece(t, d, 0, "bad")
+	if err := d.End(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make([]byte, 4)
+	if n, err := s.ReadPieceAt(hash, 0, 4, got, 0); n != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read returned %d bytes from a wrong-sized piece: %v", n, err)
+	}
+	d, err = s.Begin(hash, map[int]int64{0: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishTestPiece(t, d, 0, "good")
+	if n, err := s.ReadPieceAt(hash, 0, 4, got, 0); n != 4 || err != nil || string(got) != "good" {
+		t.Fatalf("read returned %d bytes from the replaced piece (%q): %v", n, got, err)
+	}
+	cached, pieces, used, capacity, evicted := s.SnapshotWithUsage(hash, 2, 4, 4)
+	if cached != 8 || len(pieces) != 2 || used != 8 || capacity != 8 || evicted != 0 {
+		t.Fatalf("replacement lost unrelated data: cached %d (%v), used %d / %d, evicted %d", cached, pieces, used, capacity, evicted)
+	}
+}
+
 func TestManualCacheClearTargetsOnlyOneTorrent(t *testing.T) {
 	path := t.TempDir()
 	s := openTestStore(t, path, 16)
@@ -534,6 +596,26 @@ func TestManualCacheStartupCleansOnlyRecognizedStagingFiles(t *testing.T) {
 		if _, err := os.Stat(name); err != nil {
 			t.Fatalf("unrelated file was changed: %v", err)
 		}
+	}
+}
+
+func TestManualCacheStartupCleansStandaloneInvalidMarker(t *testing.T) {
+	path := t.TempDir()
+	namespace := filepath.Join(path, directory)
+	if err := os.Mkdir(namespace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := pieceKey{hash: metainfo.HashBytes([]byte(t.Name())), index: 0}
+	marker := filepath.Join(namespace, key.filename(invalidSuffix))
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestStore(t, path, 4)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unused invalid marker remained after reopen: %v", err)
+	}
+	if used, _, _ := s.Usage(); used != 0 {
+		t.Fatalf("standalone invalid marker was counted toward capacity: %d", used)
 	}
 }
 

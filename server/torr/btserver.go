@@ -17,6 +17,7 @@ import (
 	"github.com/wlynxg/anet"
 
 	"server/settings"
+	"server/torr/state"
 	"server/torr/storage/torrstor"
 	"server/torr/utils"
 	"server/version"
@@ -64,12 +65,14 @@ func NewBTS() *BTServer {
 }
 
 func (bt *BTServer) Connect() error {
-	utils.PrefetchTrackers()
-
 	bt.lifecycleMu.Lock()
 	defer bt.lifecycleMu.Unlock()
-	// A pending manual request may need bt.mu while resolving its torrent.
-	bt.manual.close()
+	bt.disconnectLocked()
+	return bt.connectLocked()
+}
+
+func (bt *BTServer) connectLocked() error {
+	utils.PrefetchTrackers()
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 	var err error
@@ -87,12 +90,24 @@ func (bt *BTServer) Connect() error {
 func (bt *BTServer) Disconnect() {
 	bt.lifecycleMu.Lock()
 	defer bt.lifecycleMu.Unlock()
+	bt.disconnectLocked()
+}
+
+func (bt *BTServer) disconnectLocked() {
+	// An active cache job may need bt.mu while resolving or dropping its torrent.
 	bt.manual.close()
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 	if bt.client != nil {
 		bt.client.Close()
 		bt.client = nil
+		for _, torr := range bt.torrents {
+			torr.muTorrent.Lock()
+			torr.Stat = state.TorrentClosed
+			torr.Torrent = nil
+			torr.muTorrent.Unlock()
+		}
+		clear(bt.torrents)
 		utils.FreeOSMemGC()
 	}
 }
@@ -312,9 +327,10 @@ func (bt *BTServer) RemoveTorrent(hash torrent.InfoHash) bool {
 }
 
 func (bt *BTServer) removeTorrent(hash torrent.InfoHash) bool {
-	// Torrent.Close takes bt.mu, so the lock must be released before calling it
-	if torr := bt.GetTorrent(hash); torr != nil {
-		return torr.Close()
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	if torr := bt.torrents[hash]; torr != nil {
+		return torr.closeLocked(false)
 	}
 	return false
 }

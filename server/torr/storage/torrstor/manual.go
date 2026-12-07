@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/anacrolix/torrent/storage"
 
@@ -33,6 +34,7 @@ func (c *Cache) BeginManualPiece(index int, d *manualcache.Download) error {
 	if p.manual != nil {
 		return manualcache.ErrBusy
 	}
+	p.lastManualWrite = time.Time{}
 	target := d.Piece(c.info.Piece(index))
 	if target.Completion().Complete {
 		return nil
@@ -46,6 +48,17 @@ func (c *Cache) BeginManualPiece(index int, d *manualcache.Download) error {
 	}
 	p.manual = route
 	return nil
+}
+
+// ManualPieceLastWrite reports progress made by the current write route.
+func (c *Cache) ManualPieceLastWrite(index int) time.Time {
+	p := c.getPieces()[index]
+	if p == nil {
+		return time.Time{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastManualWrite
 }
 
 // EndManualPiece detaches the manual job's write route before the job releases

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/storage"
@@ -28,8 +29,9 @@ type Piece struct {
 
 	// Hold mu while using or switching the storage backing a native write.
 	// Native torrent methods must be called after releasing this lock.
-	mu     sync.Mutex
-	manual *manualPiece
+	mu              sync.Mutex
+	manual          *manualPiece
+	lastManualWrite time.Time
 }
 
 func NewPiece(id int, cache *Cache) *Piece {
@@ -66,10 +68,14 @@ func (p *Piece) regular() regularPiece {
 func (p *Piece) WriteAt(b []byte, off int64) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.manual != nil && p.manual.toDisk {
+	manual := p.manual != nil
+	if manual && p.manual.toDisk {
 		n, err := p.manual.target.WriteAt(b, off)
 		if err == nil && n == len(b) {
 			p.manual.written[off] = int64(n)
+			if n > 0 {
+				p.lastManualWrite = time.Now()
+			}
 			return n, nil
 		}
 		if err == nil {
@@ -82,7 +88,11 @@ func (p *Piece) WriteAt(b []byte, off int64) (int, error) {
 			return n, errors.Join(err, restoreErr)
 		}
 	}
-	return p.regular().WriteAt(b, off)
+	n, err := p.regular().WriteAt(b, off)
+	if manual && n > 0 {
+		p.lastManualWrite = time.Now()
+	}
+	return n, err
 }
 
 func (p *Piece) manualStore() *manualcache.Store {
@@ -95,8 +105,9 @@ func (p *Piece) manualStore() *manualcache.Store {
 func (p *Piece) ReadAt(b []byte, off int64) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if store := p.manualStore(); store != nil && store.Has(p.cache.hash, p.Id, p.cache.info.Piece(p.Id).Length()) {
-		if n, err := store.ReadAt(p.cache.hash, p.Id, b, off); n != 0 || err == nil {
+	if store := p.manualStore(); store != nil {
+		length := p.cache.info.Piece(p.Id).Length()
+		if n, err := store.ReadPieceAt(p.cache.hash, p.Id, length, b, off); n != 0 || err == nil {
 			return n, err
 		}
 	}
@@ -160,7 +171,9 @@ func (p *Piece) MarkComplete() error {
 		p.manual = nil
 		return err
 	}
-	p.Complete = true
+	// Verification runs outside the native client lock. The data it hashed
+	// may have been evicted before the client comes back to mark it complete.
+	p.Complete = p.Size >= p.cache.info.Piece(p.Id).Length()
 	return nil
 }
 
@@ -196,7 +209,7 @@ func (p *Piece) Completion() storage.Completion {
 	}
 	return storage.Completion{
 		Complete: complete,
-		Ok:       true,
+		Ok:       complete || p.dPiece == nil || !p.dPiece.verifyOnRead,
 	}
 }
 

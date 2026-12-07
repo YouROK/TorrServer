@@ -19,6 +19,7 @@ import (
 const directory = "pieces-v1"
 const completeSuffix = ".piece"
 const stagingSuffix = ".part"
+const invalidSuffix = ".invalid"
 
 var (
 	ErrBusy     = errors.New("a manual cache download is already running")
@@ -49,10 +50,11 @@ func parsePieceFilename(name, suffix string) (key pieceKey, ok bool) {
 }
 
 type entry struct {
-	length   int64
-	accessed time.Time
-	order    uint64 // breaks timestamp ties on clocks with coarse resolution
-	invalid  bool   // no longer advertised, but still occupies disk space until removal succeeds
+	length        int64
+	accessed      time.Time
+	order         uint64 // breaks timestamp ties on clocks with coarse resolution
+	accessedDirty bool
+	invalid       bool // data or an invalidation marker awaiting removal
 }
 
 func (e entry) matches(length int64) bool {
@@ -80,7 +82,7 @@ type Store struct {
 	completionListener func(metainfo.Hash, int)
 }
 
-// Open indexes completed pieces and removes staging files left by an interrupted download.
+// Open indexes completed pieces and cleans up interrupted and invalidated downloads.
 func Open(path string, capacity int64) (*Store, error) {
 	if path == "" || capacity <= 0 {
 		return nil, os.ErrInvalid
@@ -118,6 +120,21 @@ func (s *Store) load() error {
 	if err != nil {
 		return err
 	}
+	// Load markers before indexing data, even when a failed removal left the
+	// completed file looking intact.
+	for _, file := range files {
+		key, ok := parsePieceFilename(file.Name(), invalidSuffix)
+		if !ok || !file.Type().IsRegular() {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() && info.Size() == 0 {
+			s.entries[key] = entry{invalid: true}
+		}
+	}
 	for _, file := range files {
 		if !file.Type().IsRegular() {
 			continue
@@ -140,7 +157,14 @@ func (s *Store) load() error {
 		if !info.Mode().IsRegular() || info.Size() <= 0 {
 			continue
 		}
-		s.add(key, entry{length: info.Size(), accessed: info.ModTime()})
+		s.add(key, entry{length: info.Size(), accessed: info.ModTime(), invalid: s.entries[key].invalid})
+	}
+	for key, cached := range s.entries {
+		if cached.invalid {
+			// A locked file can survive a restart. Keep accounting for it
+			// while serving only the remaining, verified entries.
+			_ = s.remove(key)
+		}
 	}
 	return s.makeSpace(0, nil, metainfo.Hash{})
 }
@@ -211,15 +235,19 @@ func (s *Store) makeSpace(needed int64, kept map[int]int64, hash metainfo.Hash) 
 		}
 		return a.accessed.Before(b.accessed)
 	})
+	var removeErr error
 	for _, key := range candidates {
 		length := s.entries[key].length
 		if err := s.remove(key); err != nil {
-			return err
+			removeErr = errors.Join(removeErr, err)
 		}
-		s.evicted += length
+		s.evicted += length - s.entries[key].length
 		if needed <= s.capacity-s.used-s.reserved {
 			return nil
 		}
+	}
+	if removeErr != nil {
+		return removeErr
 	}
 	return ErrCapacity
 }
@@ -228,7 +256,16 @@ func (s *Store) remove(key pieceKey) error {
 	if err := s.removeFile(key.filename(completeSuffix)); err != nil {
 		return err
 	}
+	invalid := s.entries[key].invalid
 	s.forget(key)
+	if invalid {
+		if err := s.removeFile(key.filename(invalidSuffix)); err != nil {
+			// The data is gone. Keep this key blocked until its marker is
+			// cleaned up, so a new verified file survives the next reopen.
+			s.entries[key] = entry{invalid: true}
+			return err
+		}
+	}
 	return nil
 }
 
@@ -247,6 +284,10 @@ func (s *Store) add(key pieceKey, cached entry) {
 	s.accesses++
 	cached.order = s.accesses
 	s.entries[key] = cached
+	s.used += cached.length
+	if cached.invalid {
+		return
+	}
 	index := s.byHash[key.hash]
 	if index == nil {
 		index = &torrentEntries{pieces: make(map[int]int64)}
@@ -254,7 +295,6 @@ func (s *Store) add(key pieceKey, cached entry) {
 	}
 	index.bytes += cached.length
 	index.pieces[key.index] = cached.length
-	s.used += cached.length
 }
 
 func (s *Store) forget(key pieceKey) {
@@ -282,7 +322,7 @@ func (s *Store) reportUnavailable(key pieceKey, length int64) {
 }
 
 // Invalidate discards a completed piece that failed verification. If removal
-// fails, the file still counts against disk capacity but cannot be served.
+// fails, record that the file is invalid and keep counting it against capacity.
 func (s *Store) Invalidate(hash metainfo.Hash, index int) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,8 +342,25 @@ func (s *Store) invalidate(key pieceKey) (bool, error) {
 		cached.invalid = true
 		s.entries[key] = cached
 		s.reportUnavailable(key, cached.length)
+		err = errors.Join(err, s.markInvalid(key))
 	}
 	return true, err
+}
+
+func (s *Store) markInvalid(key pieceKey) error {
+	name := key.filename(invalidSuffix)
+	file, err := s.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		info, statErr := s.root.Lstat(name)
+		if statErr == nil && info.Mode().IsRegular() && info.Size() == 0 {
+			return nil
+		}
+		return errors.Join(err, statErr)
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
 }
 
 // SetCompletionListener reports when a verified piece ceases to be available.
@@ -336,27 +393,41 @@ func (s *Store) checkFile(key pieceKey, cached entry) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() != cached.length {
-		if err := s.remove(key); err != nil {
-			return err
-		}
-		return fs.ErrNotExist
+		_, err := s.invalidate(key)
+		return errors.Join(fs.ErrNotExist, err)
 	}
 	return nil
 }
 
 // ReadAt exposes only completed pieces to readers of the streaming cache.
 func (s *Store) ReadAt(hash metainfo.Hash, index int, p []byte, off int64) (int, error) {
+	return s.readAt(pieceKey{hash, index}, 0, p, off)
+}
+
+// ReadPieceAt checks the torrent's expected piece length and reads the data
+// under the same lock, so eviction cannot intervene between those operations.
+func (s *Store) ReadPieceAt(hash metainfo.Hash, index int, length int64, p []byte, off int64) (int, error) {
+	if length <= 0 {
+		return 0, os.ErrInvalid
+	}
+	return s.readAt(pieceKey{hash, index}, length, p, off)
+}
+
+func (s *Store) readAt(key pieceKey, length int64, p []byte, off int64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return 0, os.ErrClosed
 	}
-	return s.readComplete(pieceKey{hash, index}, p, off)
+	return s.readComplete(key, length, p, off)
 }
 
-func (s *Store) readComplete(key pieceKey, p []byte, off int64) (int, error) {
+func (s *Store) readComplete(key pieceKey, length int64, p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, os.ErrInvalid
+	}
 	cached, ok := s.entries[key]
-	if !ok || cached.invalid {
+	if !ok || cached.invalid || length != 0 && cached.length != length {
 		return 0, fs.ErrNotExist
 	}
 	if err := s.checkFile(key, cached); err != nil {
@@ -364,21 +435,27 @@ func (s *Store) readComplete(key pieceKey, p []byte, off int64) (int, error) {
 	}
 	file, err := s.root.Open(key.filename(completeSuffix))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			s.forget(key)
-		}
-		return 0, err
+		_, invalidateErr := s.invalidate(key)
+		return 0, errors.Join(err, invalidateErr)
 	}
 	n, err := file.ReadAt(p, off)
 	file.Close()
 	if errors.Is(err, io.EOF) && off+int64(n) < cached.length {
-		// The file was truncated after the metadata check. Do not serve its partial contents.
-		return 0, errors.Join(fs.ErrNotExist, s.remove(key))
+		err = fs.ErrNotExist // Truncated after the metadata check.
 	}
-	cached.accessed = time.Now()
-	s.accesses++
-	cached.order = s.accesses
-	s.entries[key] = cached
+	if err != nil && !errors.Is(err, io.EOF) {
+		// The native reader retries using the store's completion state.
+		// Revoke completion so it can recover when the file cannot be read.
+		_, invalidateErr := s.invalidate(key)
+		return 0, errors.Join(err, invalidateErr)
+	}
+	if n > 0 {
+		cached.accessed = time.Now()
+		cached.accessedDirty = true
+		s.accesses++
+		cached.order = s.accesses
+		s.entries[key] = cached
+	}
 	return n, err
 }
 
@@ -406,6 +483,19 @@ func (s *Store) Usage() (used, capacity, evicted int64) {
 func (s *Store) Snapshot(hash metainfo.Hash, pieceCount int, pieceLength, lastLength int64) (int64, map[int]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.snapshot(hash, pieceCount, pieceLength, lastLength)
+}
+
+// SnapshotWithUsage reports the torrent's pieces and global usage from one
+// store state, even when another goroutine is evicting pieces.
+func (s *Store) SnapshotWithUsage(hash metainfo.Hash, pieceCount int, pieceLength, lastLength int64) (int64, map[int]bool, int64, int64, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cached, pieces := s.snapshot(hash, pieceCount, pieceLength, lastLength)
+	return cached, pieces, s.used, s.capacity, s.evicted
+}
+
+func (s *Store) snapshot(hash metainfo.Hash, pieceCount int, pieceLength, lastLength int64) (int64, map[int]bool) {
 	index := s.byHash[hash]
 	if s.closed || index == nil {
 		return 0, nil
@@ -463,6 +553,30 @@ func (s *Store) Close() error {
 	var err error
 	if s.active != nil {
 		err = s.active.endLocked()
+	}
+	for key, cached := range s.entries {
+		if cached.invalid {
+			// A temporary sharing violation may have prevented removal earlier.
+			removeErr := s.remove(key)
+			if removeErr != nil && s.entries[key].length > 0 {
+				removeErr = errors.Join(removeErr, s.markInvalid(key))
+			}
+			err = errors.Join(err, removeErr)
+			continue
+		}
+		if !cached.accessedDirty {
+			continue
+		}
+		// The store uses file modification times to reconstruct LRU on open.
+		// Persist playback touches once per piece at shutdown.
+		name := key.filename(completeSuffix)
+		info, touchErr := s.root.Lstat(name)
+		if touchErr == nil && info.Mode().IsRegular() && info.Size() == cached.length {
+			touchErr = s.root.Chtimes(name, time.Time{}, cached.accessed)
+		}
+		if !errors.Is(touchErr, fs.ErrNotExist) {
+			err = errors.Join(err, touchErr)
+		}
 	}
 	s.closed = true
 	return errors.Join(err, s.root.Close())

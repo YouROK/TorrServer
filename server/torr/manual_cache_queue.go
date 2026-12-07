@@ -37,15 +37,19 @@ func (m *manualCacheService) enqueue(hash metainfo.Hash, index, fileCount int, o
 		return nil
 	}
 	indices := []int{index}
+	available := maxPendingManualCacheJobs - len(m.pending)
 	if index == 0 && fileCount > 0 {
-		indices = nil
+		indices = make([]int, 0, min(fileCount, available))
 		for i := 1; i <= fileCount; i++ {
 			if !m.containsLocked(hash, i) {
+				if len(indices) == available {
+					return ErrManualCacheQueueFull
+				}
 				indices = append(indices, i)
 			}
 		}
 	}
-	if len(indices) > maxPendingManualCacheJobs-len(m.pending) {
+	if len(indices) > available {
 		return ErrManualCacheQueueFull
 	}
 	var batch *manualCacheBatch
@@ -132,15 +136,16 @@ func (m *manualCacheService) expandActive(ctx context.Context, hash metainfo.Has
 		return errors.New("torrent has no files")
 	}
 	batch := job.batch
-	indices := make([]int, 0, fileCount)
+	available := maxPendingManualCacheJobs - len(m.pending)
+	indices := make([]int, 0, min(fileCount, available))
 	for index := 1; index <= fileCount; index++ {
 		if !batch.covered[index] && !m.containsLocked(hash, index) {
+			if len(indices) == available {
+				delete(m.whole, hash)
+				return ErrManualCacheQueueFull
+			}
 			indices = append(indices, index)
 		}
-	}
-	if len(indices) > maxPendingManualCacheJobs-len(m.pending) {
-		delete(m.whole, hash)
-		return ErrManualCacheQueueFull
 	}
 	files := make([]*manualCacheJob, 0, len(indices)+len(m.pending))
 	for _, index := range indices {
@@ -217,7 +222,6 @@ func (m *manualCacheService) execute(ctx context.Context, job *manualCacheJob, r
 		log.TLogln("manual cache:", job.hash, err)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.releaseJobLocked(job)
 	if m.job == job {
 		m.job = nil
@@ -230,8 +234,9 @@ func (m *manualCacheService) execute(ctx context.Context, job *manualCacheJob, r
 			m.rememberLocked(job.hash, job.status)
 		}
 	}
-	close(job.done)
 	m.dispatchLocked()
+	m.mu.Unlock()
+	close(job.done)
 }
 
 func releaseManualCacheOwner(job *manualCacheJob) {
