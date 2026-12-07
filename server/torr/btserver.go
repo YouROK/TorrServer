@@ -17,6 +17,7 @@ import (
 	"github.com/wlynxg/anet"
 
 	"server/settings"
+	"server/torr/state"
 	"server/torr/storage/torrstor"
 	"server/torr/utils"
 	"server/version"
@@ -27,10 +28,13 @@ type BTServer struct {
 	client *torrent.Client
 
 	storage *torrstor.Storage
+	manual  manualCacheService
 
 	torrents map[metainfo.Hash]*Torrent
 
-	mu sync.RWMutex
+	mu                sync.RWMutex
+	lifecycleMu       sync.Mutex
+	savedActivationMu sync.Mutex
 }
 
 var privateIPBlocks []*net.IPNet
@@ -61,13 +65,22 @@ func NewBTS() *BTServer {
 }
 
 func (bt *BTServer) Connect() error {
-	utils.PrefetchTrackers()
+	bt.lifecycleMu.Lock()
+	defer bt.lifecycleMu.Unlock()
+	bt.disconnectLocked()
+	return bt.connectLocked()
+}
 
+func (bt *BTServer) connectLocked() error {
+	utils.PrefetchTrackers()
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 	var err error
 	bt.configure()
 	bt.client, err = torrent.NewClient(bt.config)
+	if err == nil {
+		bt.manual.configure(settings.BTsets, bt.storage, bt.client, bt.runManualCacheRequest)
+	}
 	bt.torrents = make(map[metainfo.Hash]*Torrent)
 	InitApiHelper(bt)
 
@@ -75,11 +88,26 @@ func (bt *BTServer) Connect() error {
 }
 
 func (bt *BTServer) Disconnect() {
+	bt.lifecycleMu.Lock()
+	defer bt.lifecycleMu.Unlock()
+	bt.disconnectLocked()
+}
+
+func (bt *BTServer) disconnectLocked() {
+	// An active cache job may need bt.mu while resolving or dropping its torrent.
+	bt.manual.close()
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 	if bt.client != nil {
 		bt.client.Close()
 		bt.client = nil
+		for _, torr := range bt.torrents {
+			torr.muTorrent.Lock()
+			torr.Stat = state.TorrentClosed
+			torr.Torrent = nil
+			torr.muTorrent.Unlock()
+		}
+		clear(bt.torrents)
 		utils.FreeOSMemGC()
 	}
 }
@@ -115,6 +143,7 @@ func (bt *BTServer) configure() {
 	bt.config.NoDHT = settings.BTsets.DisableDHT
 	bt.config.DisablePEX = settings.BTsets.DisablePEX
 	bt.config.NoUpload = settings.BTsets.DisableUpload
+	bt.config.Seed = !bt.config.NoUpload
 	bt.config.IPBlocklist = blocklist
 	bt.config.Bep20 = peerID
 	bt.config.PeerID = utils.PeerIDRandom(peerID)
@@ -135,7 +164,6 @@ func (bt *BTServer) configure() {
 		bt.config.DownloadRateLimiter = utils.Limit(settings.BTsets.DownloadRateLimit * 1024)
 	}
 	if settings.BTsets.UploadRateLimit > 0 {
-		bt.config.Seed = true
 		bt.config.UploadRateLimiter = utils.Limit(settings.BTsets.UploadRateLimit * 1024)
 	}
 	if settings.TorAddr != "" {
@@ -282,9 +310,27 @@ func (bt *BTServer) ListTorrents() map[metainfo.Hash]*Torrent {
 }
 
 func (bt *BTServer) RemoveTorrent(hash torrent.InfoHash) bool {
-	// Torrent.Close takes bt.mu, so the lock must be released before calling it
-	if torr := bt.GetTorrent(hash); torr != nil {
-		return torr.Close()
+	if t := bt.GetTorrent(hash); t != nil {
+		t.muTorrent.Lock()
+		busy := t.readOnlyReaders()
+		t.muTorrent.Unlock()
+		if busy {
+			return false
+		}
+	}
+	var closed bool
+	_ = bt.manual.cancelTorrent(hash, func() error {
+		closed = bt.removeTorrent(hash)
+		return nil
+	})
+	return closed
+}
+
+func (bt *BTServer) removeTorrent(hash torrent.InfoHash) bool {
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	if torr := bt.torrents[hash]; torr != nil {
+		return torr.closeLocked(false)
 	}
 	return false
 }

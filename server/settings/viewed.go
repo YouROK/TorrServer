@@ -28,7 +28,7 @@ func readIndexes(buf []byte) map[int]float64 {
 
 func SetViewed(vv *Viewed) {
 	val := vv.TimeCode
-	if BTsets == nil || !BTsets.TrackTimecode {
+	if val != 0 && (BTsets == nil || !BTsets.TrackTimecode) {
 		val = 0
 	}
 

@@ -43,6 +43,8 @@ type BTSets struct {
 	UseDisk           bool
 	TorrentsSavePath  string
 	RemoveCacheOnDrop bool
+	ManualCacheSize   int64  // manual disk cache limit, in bytes
+	ManualCachePath   string // empty uses the manual-cache directory under Path
 
 	// Torrent
 	ForceEncrypt             bool
@@ -138,10 +140,29 @@ wss://tracker.openwebtorrent.com`
 
 var BTsets *BTSets
 
+// DefaultManualCacheSize is the manual disk cache limit in bytes.
+const DefaultManualCacheSize int64 = 1 << 30
+
+// ManualCacheDirectory returns the configured directory or the default under Path.
+func (s *BTSets) ManualCacheDirectory() string {
+	if dir := strings.TrimSpace(s.ManualCachePath); dir != "" {
+		return dir
+	}
+	return filepath.Join(Path, "manual-cache")
+}
+
+func (s *BTSets) normalizeManualCache() {
+	if s.ManualCacheSize <= 0 {
+		s.ManualCacheSize = DefaultManualCacheSize
+	}
+	s.ManualCachePath = strings.TrimSpace(s.ManualCachePath)
+}
+
 func SetBTSets(sets *BTSets) {
 	if ReadOnly {
 		return
 	}
+	sets.normalizeManualCache()
 	// failsafe checks (use defaults)
 	if sets.CacheSize == 0 {
 		sets.CacheSize = 64 * 1024 * 1024
@@ -200,6 +221,7 @@ func SetBTSets(sets *BTSets) {
 func SetDefaultConfig() {
 	sets := new(BTSets)
 	sets.CacheSize = 64 * 1024 * 1024 // 64 MB
+	sets.ManualCacheSize = DefaultManualCacheSize
 	sets.PreloadCache = 50
 	sets.ConnectionsLimit = 25
 	sets.RetrackersMode = 1
@@ -235,14 +257,16 @@ func SetDefaultConfig() {
 func loadBTSets() {
 	buf := tdb.Get("Settings", "BitTorr")
 	if len(buf) > 0 {
-		err := json.Unmarshal(buf, &BTsets)
-		if err == nil {
-			if BTsets.ReaderReadAHead < 5 {
-				BTsets.ReaderReadAHead = 5
+		var loaded *BTSets
+		err := json.Unmarshal(buf, &loaded)
+		if err == nil && loaded != nil {
+			loaded.normalizeManualCache()
+			if loaded.ReaderReadAHead < 5 {
+				loaded.ReaderReadAHead = 5
 			}
 			// Set default TMDB settings if missing (for existing configs)
-			if BTsets.TMDBSettings.APIURL == "" {
-				BTsets.TMDBSettings = TMDBConfig{
+			if loaded.TMDBSettings.APIURL == "" {
+				loaded.TMDBSettings = TMDBConfig{
 					APIKey:     "",
 					APIURL:     "https://api.themoviedb.org",
 					ImageURL:   "https://image.tmdb.org",
@@ -253,17 +277,20 @@ func loadBTSets() {
 			var raw map[string]json.RawMessage
 			if json.Unmarshal(buf, &raw) == nil {
 				if _, ok := raw["EnableBonjour"]; !ok {
-					BTsets.EnableBonjour = true
+					loaded.EnableBonjour = true
 				}
 			}
 			// Upgrade older configs that never had tracker list fields.
 			// Empty TrackersListURL now means "use built-in mirrors".
-			if BTsets.TrackersListURL == "" && BTsets.DefaultTrackers == "" {
-				BTsets.DefaultTrackers = DefaultTrackersText
+			if loaded.TrackersListURL == "" && loaded.DefaultTrackers == "" {
+				loaded.DefaultTrackers = DefaultTrackersText
 			}
+			BTsets = loaded
 			return
 		}
-		log.TLogln("Error unmarshal btsets", err)
+		if err != nil {
+			log.TLogln("Error unmarshal btsets", err)
+		}
 	}
 	// initialize defaults on error
 	SetDefaultConfig()

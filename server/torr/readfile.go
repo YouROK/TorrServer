@@ -51,8 +51,6 @@ func (t *Torrent) ReadFile(ctx context.Context, fileID int, maxSize int64) ([]by
 		return nil, errors.New("cannot create torrent reader")
 	}
 	defer t.CloseReader(reader)
-	// Closing the reader does not wake a read that waits for data; the context does,
-	// so the goroutine below finishes once ctx expires.
 	reader.SetContext(ctx)
 
 	// Not SetResponsive() on purpose. A responsive reader returns chunks as soon as the client has
@@ -62,25 +60,10 @@ func (t *Torrent) ReadFile(ctx context.Context, fileID int, maxSize int64) ([]by
 	// received, so such a reader gets zeros. ReadFile needs the whole file to be valid, so it waits
 	// for verified pieces instead.
 
-	type result struct {
-		data []byte
-		err  error
-	}
-	done := make(chan result, 1) // buffer of 1: the goroutine never blocks if we already left on ctx
-	size := file.Length()        // already checked: size <= maxSize
-	go func() {
-		// Read exactly size bytes: the reader does not stop at the end of the file
-		// by itself and would return data of the next file in the torrent.
-		// (Stream() is protected because ServeContent copies exactly size bytes.)
-		buf := make([]byte, size)
-		_, err := io.ReadFull(reader, buf)
-		done <- result{buf, err}
-	}()
-
-	select {
-	case r := <-done:
-		return r.data, r.err
-	case <-ctx.Done():
+	buf := make([]byte, file.Length())
+	_, err := io.ReadFull(reader, buf)
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	return buf, err
 }

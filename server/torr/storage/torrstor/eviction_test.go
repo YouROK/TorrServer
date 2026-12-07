@@ -16,7 +16,7 @@ func TestGetRemPiecesEvictsDownloadingPiecesLast(t *testing.T) {
 		c.pieces[id] = &Piece{Id: id, Size: 1 << 10, Complete: id >= 2, Accessed: int64(id), cache: c}
 	}
 
-	order := c.getRemPieces()
+	order, _ := c.getRemPieces()
 
 	if len(order) != len(c.pieces) {
 		t.Fatalf("got %d eviction candidates, want %d", len(order), len(c.pieces))

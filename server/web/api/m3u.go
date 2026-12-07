@@ -153,7 +153,7 @@ func playList(c *gin.Context) {
 		return
 	}
 
-	if tor.Stat == state.TorrentInDB {
+	if tor.InDB() {
 		tor = torr.LoadTorrent(tor)
 		if tor == nil {
 			c.AbortWithError(http.StatusInternalServerError, errors.New("error get torrent info"))
@@ -162,11 +162,12 @@ func playList(c *gin.Context) {
 	}
 
 	host := mediaBaseURL(c)
-	list := getM3uList(tor.Status(), host, fromlast, index)
+	status := tor.Status()
+	list := getM3uList(status, host, fromlast, index)
 	list = "#EXTM3U\n" + list
 	name := strings.ReplaceAll(c.Param("fname"), `/`, "") // strip starting / from param
 	if name == "" {
-		name = tor.Name() + ".m3u"
+		name = status.Name + ".m3u"
 	} else if !strings.HasSuffix(strings.ToLower(name), ".m3u") && !strings.HasSuffix(strings.ToLower(name), ".m3u8") {
 		name += ".m3u"
 	}

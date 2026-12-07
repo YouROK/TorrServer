@@ -30,16 +30,16 @@ func TestPartialPieceRAMAccounting(t *testing.T) {
             t.Fatal(err)
         }
     }
-    c.getRemPieces() // recomputes the value used for eviction
+    _, filled := c.getRemPieces()
 
     var allocated int64
     for _, p := range c.pieces {
         allocated += int64(cap(p.mPiece.buffer))
     }
     t.Logf("capacity=%d MiB, filled=%d MiB, allocated=%d MiB",
-        c.capacity>>20, c.filled>>20, allocated>>20)
-    if c.filled < allocated {
+        c.GetCapacity()>>20, filled>>20, allocated>>20)
+    if filled < allocated {
         t.Errorf("eviction accounts for %d bytes, but RAM buffers hold %d bytes",
-            c.filled, allocated)
+            filled, allocated)
     }
 }

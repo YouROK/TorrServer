@@ -139,15 +139,9 @@ func addTorrent(req torrReqJS, c *gin.Context) {
 			return
 		}
 
-		if tor.Title == "" {
-			tor.Title = torrSpec.DisplayName // prefer dn over name
-			tor.Title = strings.ReplaceAll(tor.Title, "rutor.info", "")
-			tor.Title = strings.ReplaceAll(tor.Title, "_", " ")
-			tor.Title = strings.Trim(tor.Title, " ")
-			if tor.Title == "" {
-				tor.Title = tor.Name()
-			}
-		}
+		title := strings.ReplaceAll(torrSpec.DisplayName, "rutor.info", "")
+		title = strings.ReplaceAll(title, "_", " ")
+		tor.SetTitleIfEmpty(strings.Trim(title, " "))
 
 		if req.SaveToDB {
 			torr.SaveTorrentToDB(tor)

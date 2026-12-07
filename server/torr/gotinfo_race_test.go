@@ -27,12 +27,7 @@ func newSeasonTorrent(t *testing.T) (*BTServer, *Torrent) {
 	settings.BTsets.TorrentDisconnectTimeout = 30
 	t.Cleanup(func() { settings.BTsets.TorrentDisconnectTimeout = prev })
 
-	bt := NewBTS()
-	InitApiHelper(bt)
-	if err := bt.Connect(); err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	t.Cleanup(bt.Disconnect)
+	bt := localBTServer(t)
 
 	const episodes = 24
 	info := metainfo.Info{Name: "Show", PieceLength: 1 << 10}

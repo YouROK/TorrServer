@@ -1,6 +1,8 @@
 import { rgba } from 'polished'
 import { mainColors } from 'style/colors'
 
+export const diskMarkerColors = { light: '#2459d3', dark: '#65a7ff' }
+
 export const snakeSettings = {
   dark: {
     default: {

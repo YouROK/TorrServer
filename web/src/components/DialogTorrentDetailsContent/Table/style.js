@@ -75,10 +75,9 @@ export const TableStyle = styled.table`
     }
 
     .button-cell {
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: max-content;
-      justify-content: start;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-start;
       align-items: center;
       gap: 10px;
       white-space: nowrap;

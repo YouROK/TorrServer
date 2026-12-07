@@ -1,5 +1,7 @@
 export default {
   CacheSize: 64,
+  ManualCacheSize: 1024,
+  ManualCachePath: '',
   ReaderReadAHead: 95,
   PreloadCache: 50,
   UseDisk: false,

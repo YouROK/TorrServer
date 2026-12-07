@@ -30,27 +30,54 @@ type File struct {
 var mu sync.Mutex
 
 func AddTorrent(torr *TorrentDB) {
-	list := ListTorrent()
+	dbMigrationLock.RLock()
+	defer dbMigrationLock.RUnlock()
 	mu.Lock()
-	find := -1
-	for i, db := range list {
-		if db.InfoHash.HexString() == torr.InfoHash.HexString() {
-			find = i
-			break
+	defer mu.Unlock()
+	if len(torr.InfoBytes) == 0 {
+		if stored := readTorrent(torr.InfoHash.HexString()); stored != nil && len(stored.InfoBytes) != 0 {
+			copyTorrent, copySpec := *torr, *torr.TorrentSpec
+			copySpec.InfoBytes = stored.InfoBytes
+			copyTorrent.TorrentSpec = &copySpec
+			torr = &copyTorrent
 		}
 	}
-	if find != -1 {
-		list[find] = torr
-	} else {
-		list = append(list, torr)
+	writeTorrent(torr)
+}
+
+// SaveTorrentMetadata fills in the metainfo of a saved magnet once it is known.
+// A torrent removed from the library while a download finishes stays removed.
+func SaveTorrentMetadata(hash metainfo.Hash, infoBytes []byte) {
+	if len(infoBytes) == 0 {
+		return
 	}
-	for _, db := range list {
-		buf, err := json.Marshal(db)
-		if err == nil {
-			tdb.Set("Torrents", db.InfoHash.HexString(), buf)
+	dbMigrationLock.RLock()
+	defer dbMigrationLock.RUnlock()
+	mu.Lock()
+	defer mu.Unlock()
+	if torr := readTorrent(hash.HexString()); torr != nil && len(torr.InfoBytes) == 0 {
+		torr.InfoBytes = infoBytes
+		writeTorrent(torr)
+	}
+}
+
+func readTorrent(key string) *TorrentDB {
+	if tdb == nil {
+		return nil
+	}
+	var torr *TorrentDB
+	if buf := tdb.Get("Torrents", key); len(buf) != 0 {
+		if err := json.Unmarshal(buf, &torr); err == nil && torr != nil && torr.TorrentSpec != nil {
+			return torr
 		}
 	}
-	mu.Unlock()
+	return nil
+}
+
+func writeTorrent(torr *TorrentDB) {
+	if buf, err := json.Marshal(torr); err == nil {
+		tdb.Set("Torrents", torr.InfoHash.HexString(), buf)
+	}
 }
 
 func ListTorrent() []*TorrentDB {
@@ -62,15 +89,12 @@ func ListTorrent() []*TorrentDB {
 	defer mu.Unlock()
 
 	var list []*TorrentDB
-	keys := tdb.List("Torrents")
-	for _, key := range keys {
-		buf := tdb.Get("Torrents", key)
-		if len(buf) > 0 {
-			var torr *TorrentDB
-			err := json.Unmarshal(buf, &torr)
-			if err == nil {
-				list = append(list, torr)
-			}
+	if tdb == nil {
+		return nil
+	}
+	for _, key := range tdb.List("Torrents") {
+		if torr := readTorrent(key); torr != nil {
+			list = append(list, torr)
 		}
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -80,7 +104,9 @@ func ListTorrent() []*TorrentDB {
 }
 
 func RemTorrent(hash metainfo.Hash) {
+	dbMigrationLock.RLock()
+	defer dbMigrationLock.RUnlock()
 	mu.Lock()
+	defer mu.Unlock()
 	tdb.Rem("Torrents", hash.HexString())
-	mu.Unlock()
 }

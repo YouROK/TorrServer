@@ -18,22 +18,32 @@ type tsFiles struct {
 
 func AddTorrentDB(torr *Torrent) {
 	t := new(settings.TorrentDB)
-	t.TorrentSpec = torr.TorrentSpec
+	torr.muTorrent.Lock()
+	if torr.TorrentSpec != nil {
+		spec := *torr.TorrentSpec
+		t.TorrentSpec = &spec
+	}
 	t.Title = torr.Title
 	t.Category = torr.Category
-	if torr.Data == "" {
+	t.Poster = torr.Poster
+	t.Size = torr.Size
+	t.Timestamp = torr.Timestamp
+	t.Data = torr.Data
+	torr.muTorrent.Unlock()
+	if t.Data == "" {
 		files := new(tsFiles)
 		files.TorrServer.Files = torr.Status().FileStats
 		buf, err := json.Marshal(files)
 		if err == nil {
-			t.Data = string(buf)
-			torr.Data = t.Data
+			torr.muTorrent.Lock()
+			if torr.Data == "" {
+				torr.Data = string(buf)
+			}
+			t.Data = torr.Data
+			torr.muTorrent.Unlock()
 		}
-	} else {
-		t.Data = torr.Data
 	}
 
-	t.Poster = torr.Poster
 	if t.Poster != "" {
 		var existing string
 		if db := GetTorrentDB(torr.Hash()); db != nil {
@@ -46,12 +56,9 @@ func AddTorrentDB(torr *Torrent) {
 			}
 		}
 	}
-	t.Size = torr.Size
-	if t.Size == 0 && torr.Torrent != nil {
-		t.Size = torr.Torrent.Length()
+	if t.Size == 0 {
+		t.Size = torr.Length()
 	}
-	// don't override timestamp from DB on edit
-	t.Timestamp = torr.Timestamp // time.Now().Unix()
 
 	settings.AddTorrent(t)
 }

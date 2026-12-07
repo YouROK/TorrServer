@@ -4,8 +4,14 @@ definitions:
     properties:
       action:
         type: string
+      direction:
+        description: up or down for a waiting file.
+        type: string
       hash:
         type: string
+      index:
+        description: 0 loads the whole torrent, positive values are file IDs.
+        type: integer
     type: object
   api.ffprobeStatusResponse:
     properties:
@@ -97,7 +103,131 @@ definitions:
       action:
         type: string
       sets:
-        $ref: '#/definitions/settings.BTSets'
+        $ref: '#/definitions/api.settingsUpdate'
+    type: object
+  api.settingsUpdate:
+    properties:
+      cacheSize:
+        description: Cache
+        format: int64
+        type: integer
+      connectionsLimit:
+        type: integer
+      defaultTrackers:
+        description: newline-separated announce URLs used as local/fallback list
+        type: string
+      disableDHT:
+        type: boolean
+      disablePEX:
+        type: boolean
+      disableTCP:
+        type: boolean
+      disableUPNP:
+        type: boolean
+      disableUTP:
+        type: boolean
+      disableUpload:
+        type: boolean
+      downloadRateLimit:
+        description: in kb, 0 - inf
+        type: integer
+      enableBonjour:
+        description: Bonjour/mDNS LAN discovery (_torrserver, _http, _https)
+        type: boolean
+      enableDLNA:
+        description: DLNA
+        type: boolean
+      enableDebug:
+        description: debug logs
+        type: boolean
+      enableIPv6:
+        description: BT Config
+        type: boolean
+      enableLPD:
+        description: LPD
+        type: boolean
+      enableRutorSearch:
+        description: Rutor
+        type: boolean
+      enableTorznabSearch:
+        description: Torznab
+        type: boolean
+      forceEncrypt:
+        description: Torrent
+        type: boolean
+      friendlyName:
+        description: Shared name for DLNA and Bonjour
+        type: string
+      lpdipv6:
+        type: boolean
+      manualCachePath:
+        type: string
+      manualCacheSize:
+        description: Legacy clients omit these settings. Pointers distinguish that
+          from an explicit reset.
+        format: int64
+        type: integer
+      mergeAllM3U:
+        description: M3U
+        type: boolean
+      peersListenPort:
+        type: integer
+      preloadCache:
+        description: in percent
+        type: integer
+      readerReadAHead:
+        description: in percent, 5%-100%, [...S__X__E...] [S-E] not clean
+        type: integer
+      removeCacheOnDrop:
+        type: boolean
+      responsiveMode:
+        description: Reader
+        type: boolean
+      retrackersMode:
+        description: 0 - don`t add, 1 - add retrackers (def), 2 - remove retrackers
+          3 - replace retrackers
+        type: integer
+      showFSActiveTorr:
+        description: FS
+        type: boolean
+      sslCert:
+        type: string
+      sslKey:
+        type: string
+      sslPort:
+        description: HTTPS
+        type: integer
+      storeSettingsInJson:
+        description: Storage preferences
+        type: boolean
+      storeViewedInJson:
+        type: boolean
+      tmdbsettings:
+        allOf:
+        - $ref: '#/definitions/settings.TMDBConfig'
+        description: TMDB
+      torrentDisconnectTimeout:
+        description: in seconds
+        type: integer
+      torrentsSavePath:
+        type: string
+      torznabUrls:
+        items:
+          $ref: '#/definitions/settings.TorznabConfig'
+        type: array
+      trackTimecode:
+        description: Viewed timecodes
+        type: boolean
+      trackersListURL:
+        description: optional custom remote trackers list URL; empty = use built-in
+          mirrors; tried first, then mirrors
+        type: string
+      uploadRateLimit:
+        description: in kb, 0 - inf
+        type: integer
+      useDisk:
+        description: Disk
+        type: boolean
     type: object
   api.torrReqJS:
     properties:
@@ -253,6 +383,13 @@ definitions:
         type: string
       lpdipv6:
         type: boolean
+      manualCachePath:
+        description: empty uses the manual-cache directory under Path
+        type: string
+      manualCacheSize:
+        description: manual disk cache limit, in bytes
+        format: int64
+        type: integer
       mergeAllM3U:
         description: M3U
         type: boolean
@@ -395,6 +532,17 @@ definitions:
     type: object
   state.CacheState:
     properties:
+      ManualCache:
+        $ref: '#/definitions/state.ManualCacheStatus'
+      ManualFileBytes:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
+      ManualPieces:
+        additionalProperties:
+          type: boolean
+        type: object
       capacity:
         format: int64
         type: integer
@@ -432,6 +580,31 @@ definitions:
         type: integer
       size:
         format: int64
+        type: integer
+    type: object
+  state.ManualCacheStatus:
+    properties:
+      Cached:
+        type: integer
+      Capacity:
+        type: integer
+      Error:
+        type: string
+      Evicted:
+        type: integer
+      Loaded:
+        type: integer
+      Queued:
+        additionalProperties:
+          type: integer
+        type: object
+      Running:
+        type: boolean
+      RunningIndex:
+        type: integer
+      Target:
+        type: integer
+      Used:
         type: integer
     type: object
   state.ReaderState:
@@ -602,9 +775,12 @@ info:
 paths:
   /cache:
     post:
-      description: Return cache stats.
+      description: Return cache stats, queue individual files for manual disk caching,
+        move a waiting file, or clear a torrent's manual disk cache.
       parameters:
-      - description: Cache stats request
+      - description: Use get for stats, preload with index 0 for all files or a positive
+          file ID, move with a positive file ID and direction up/down, or clear for
+          the torrent's manual disk cache.
         in: body
         name: request
         required: true
@@ -617,9 +793,13 @@ paths:
           description: Cache stats
           schema:
             $ref: '#/definitions/state.CacheState'
+        "202":
+          description: Manual cache download accepted
+        "204":
+          description: Manual cache cleared or waiting file moved
       security:
       - BasicAuth: []
-      summary: Return cache stats
+      summary: Inspect cache usage or manage manual disk cache
       tags:
       - API
   /download/{size}:

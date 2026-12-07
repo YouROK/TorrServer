@@ -1,12 +1,14 @@
 package torr
 
 import (
+	"context"
 	"encoding/base32"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -17,44 +19,44 @@ import (
 	"server/torr/utils"
 )
 
-var bts *BTServer
+var bts atomic.Pointer[BTServer]
 
-// bts is read by request handlers without any synchronisation of their own, so it
-// must be written exactly once. Connect calls this on every settings save with the
-// same receiver, and the repeated assignment was reported by -race as a data race
-// against every /stat request.
 func InitApiHelper(bt *BTServer) {
-	if bts == bt {
-		return
-	}
-	bts = bt
+	bts.Store(bt)
 }
 
 func LoadTorrent(tor *Torrent) *Torrent {
+	tor.muTorrent.Lock()
 	if tor.TorrentSpec == nil {
+		tor.muTorrent.Unlock()
 		return nil
 	}
-	tr, err := NewTorrent(tor.TorrentSpec, bts)
+	spec := *tor.TorrentSpec
+	title, poster, data := tor.Title, tor.Poster, tor.Data
+	tor.muTorrent.Unlock()
+	tr, err := NewTorrent(&spec, bts.Load())
 	if err != nil {
 		return nil
 	}
 	if !tr.WaitInfo() {
 		return nil
 	}
-	tr.Title = tor.Title
-	tr.Poster = tor.Poster
-	tr.Data = tor.Data
+	tr.muTorrent.Lock()
+	tr.Title, tr.Poster, tr.Data = title, poster, data
+	tr.muTorrent.Unlock()
 	return tr
 }
 
 func AddTorrent(spec *torrent.TorrentSpec, title, poster string, data string, category string) (*Torrent, error) {
-	torr, err := NewTorrent(spec, bts)
+	torr, err := NewTorrent(spec, bts.Load())
 	if err != nil {
 		log.TLogln("error add torrent:", err)
 		return nil, err
 	}
 
 	torDB := GetTorrentDB(spec.InfoHash)
+	torr.muTorrent.Lock()
+	defer torr.muTorrent.Unlock()
 
 	if torr.Title == "" {
 		torr.Title = title
@@ -109,16 +111,13 @@ func hashFromHex(hashHex string) (hash metainfo.Hash, ok bool) {
 
 func GetTorrent(hashHex string) *Torrent {
 	hash, ok := hashFromHex(hashHex)
-	if !ok {
+	bt := bts.Load()
+	if !ok || bt == nil {
 		return nil
 	}
-	timeout := time.Second * time.Duration(sets.BTsets.TorrentDisconnectTimeout)
-	if timeout > time.Minute {
-		timeout = time.Minute
-	}
-	tor := bts.GetTorrent(hash)
+	tor := bt.GetTorrent(hash)
 	if tor != nil {
-		tor.AddExpiredTime(timeout)
+		tor.AddExpiredTime(min(tor.disconnectTimeout, time.Minute))
 		return tor
 	}
 
@@ -127,19 +126,34 @@ func GetTorrent(hashHex string) *Torrent {
 		tor = tr
 		go func() {
 			log.TLogln("New torrent", tor.Hash())
-			tr, _ := NewTorrent(tor.TorrentSpec, bts)
-			if tr != nil {
-				tr.Title = tor.Title
-				tr.Poster = tor.Poster
-				tr.Data = tor.Data
-				tr.Size = tor.Size
-				tr.Timestamp = tor.Timestamp
-				tr.Category = tor.Category
-				tr.GotInfo()
+			if active, err := bt.activateSavedTorrent(context.Background(), hash); err == nil {
+				active.GotInfo()
 			}
 		}()
 	}
 	return tor
+}
+
+func (bt *BTServer) activateSavedTorrent(ctx context.Context, hash metainfo.Hash) (*Torrent, error) {
+	bt.savedActivationMu.Lock()
+	defer bt.savedActivationMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Reapplying metadata to an active native torrent resets its pieces and
+	// download priorities. A status poll can race with manual cache startup.
+	if active := bt.GetTorrent(hash); active != nil {
+		return active, nil
+	}
+	saved := GetTorrentDB(hash)
+	if saved == nil || saved.TorrentSpec == nil {
+		return nil, ErrManualCacheTorrentNotFound
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return bt.newTorrent(saved.TorrentSpec, saved)
 }
 
 func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
@@ -147,18 +161,16 @@ func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
 	if !ok {
 		return nil
 	}
-	torr := bts.GetTorrent(hash)
+	torr := bts.Load().GetTorrent(hash)
 	torrDb := GetTorrentDB(hash)
 
 	if title == "" && torr == nil && torrDb != nil {
 		torr = GetTorrent(hashHex)
 		torr.GotInfo()
-		if torr.Torrent != nil && torr.Torrent.Info() != nil {
-			title = torr.Info().Name
-		}
 	}
 
 	if torr != nil {
+		torr.muTorrent.Lock()
 		if title == "" && torr.Torrent != nil && torr.Torrent.Info() != nil {
 			title = torr.Info().Name
 		}
@@ -168,6 +180,7 @@ func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
 		if data != "" {
 			torr.Data = data
 		}
+		torr.muTorrent.Unlock()
 	}
 	// update torrent data in DB
 	if torrDb != nil {
@@ -195,48 +208,28 @@ func RemTorrent(hashHex string) {
 	if !ok {
 		return
 	}
+	bt := bts.Load()
+	_ = bt.manual.cancelTorrent(hash, func() error {
+		bt.removeTorrentFromDB(hash)
+		return nil
+	})
+}
 
-	// Download the torrent before deleting it to get the "closed" status
-	torr := bts.GetTorrent(hash)
-	if torr == nil {
-		// If the torrent isn't in memory, just delete it from the database and the files
-		RemTorrentDB(hash)
-		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
-			os.RemoveAll(name)
-		}
-		return
+func (bt *BTServer) removeTorrentFromDB(hash metainfo.Hash) {
+	bt.savedActivationMu.Lock()
+	defer bt.savedActivationMu.Unlock()
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+
+	torr := bt.torrents[hash]
+	if (torr == nil || torr.closeLocked(false)) && sets.BTsets.UseDisk {
+		os.RemoveAll(filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString()))
 	}
-
-	closedChan := torr.closed
-
-	// Clear from memory
-	if bts.RemoveTorrent(hash) {
-		// Waiting for confirmation from the library via the closed channel
-		select {
-		case <-closedChan:
-			// The library has confirmed the closure
-			log.TLogln("Torrent closed by library:", hashHex)
-		case <-time.After(5 * time.Second):
-			log.TLogln("Warning: timeout waiting for torrent close:", hashHex)
-		}
-
-		// Now we can safely delete the files from the disk
-		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
-			if _, err := os.Stat(name); err == nil {
-				log.TLogln("Removing cache files for:", hashHex)
-				os.RemoveAll(name)
-			}
-		}
-	}
-
-	// Delete from the database
 	RemTorrentDB(hash)
 }
 
 func ListTorrent() []*Torrent {
-	btlist := bts.ListTorrents()
+	btlist := bts.Load().ListTorrents()
 	dblist := ListTorrentsDB()
 
 	for hash, t := range dblist {
@@ -266,7 +259,7 @@ func DropTorrent(hashHex string) {
 	if !ok {
 		return
 	}
-	bts.RemoveTorrent(hash)
+	bts.Load().RemoveTorrent(hash)
 }
 
 func SetSettings(set *sets.BTSets) {
@@ -274,27 +267,30 @@ func SetSettings(set *sets.BTSets) {
 		log.TLogln("API SetSettings: Read-only DB mode!")
 		return
 	}
-	sets.SetBTSets(set)
-	utils.InvalidateTrackersCache()
-	log.TLogln("drop all torrents")
-	dropAllTorrent()
-	time.Sleep(time.Second * 1)
-	log.TLogln("disconect")
-	bts.Disconnect()
-	log.TLogln("connect")
-	reconnect()
-	time.Sleep(time.Second * 1)
-	log.TLogln("end set settings")
+	bts.Load().applySettings(func() { sets.SetBTSets(set) })
 }
 
-// reconnect retries Connect after Disconnect. The uTP socket of the closed client
-// closes lazily, only after its peer connections are gone, and until then
-// PeersListenPort is busy: "listen udp4 :port: bind: address already in use".
-// A failed Connect would leave bts.client nil until restart.
-func reconnect() {
+func SetDefSettings() {
+	if sets.ReadOnly {
+		log.TLogln("API SetDefSettings: Read-only DB mode!")
+		return
+	}
+	bts.Load().applySettings(sets.SetDefaultConfig)
+}
+
+func (bt *BTServer) applySettings(update func()) {
+	bt.lifecycleMu.Lock()
+	defer bt.lifecycleMu.Unlock()
+	bt.disconnectLocked()
+	bt.mu.Lock()
+	update()
+	bt.mu.Unlock()
+	utils.InvalidateTrackersCache()
+
+	// The old client's sockets can take time to release the peer port.
 	var err error
 	for i := 0; i < 30; i++ {
-		if err = bts.Connect(); err == nil {
+		if err = bt.connectLocked(); err == nil {
 			if i > 0 {
 				log.TLogln("connect ok, attempt", i+1)
 			}
@@ -308,31 +304,6 @@ func reconnect() {
 	log.TLogln("connect failed:", err)
 }
 
-func SetDefSettings() {
-	if sets.ReadOnly {
-		log.TLogln("API SetDefSettings: Read-only DB mode!")
-		return
-	}
-	sets.SetDefaultConfig()
-	utils.InvalidateTrackersCache()
-	log.TLogln("drop all torrents")
-	dropAllTorrent()
-	time.Sleep(time.Second * 1)
-	log.TLogln("disconect")
-	bts.Disconnect()
-	log.TLogln("connect")
-	reconnect()
-	time.Sleep(time.Second * 1)
-	log.TLogln("end set default settings")
-}
-
-func dropAllTorrent() {
-	for _, torr := range bts.ListTorrents() {
-		torr.drop()
-		<-torr.closed
-	}
-}
-
 func Shutdown() {
 	if sets.Embedded {
 		log.TLogln("Received shutdown (embedded)")
@@ -341,7 +312,7 @@ func Shutdown() {
 		}
 		return
 	}
-	bts.Disconnect()
+	bts.Load().Disconnect()
 	sets.CloseDB()
 	log.TLogln("Received shutdown. Quit")
 	os.Exit(0)
@@ -353,14 +324,19 @@ func Shutdown() {
 // from closing the client underneath a reader, and a nil client is reported
 // instead of dereferenced.
 func WriteStatus(w io.Writer) {
-	bts.mu.RLock()
-	defer bts.mu.RUnlock()
-
-	if bts.client == nil {
+	bt := bts.Load()
+	if bt == nil {
 		_, _ = fmt.Fprintf(w, "Torrent client is not connected\n")
 		return
 	}
-	bts.client.WriteStatus(w)
+	bt.mu.RLock()
+	defer bt.mu.RUnlock()
+
+	if bt.client == nil {
+		_, _ = fmt.Fprintf(w, "Torrent client is not connected\n")
+		return
+	}
+	bt.client.WriteStatus(w)
 }
 
 func Preload(torr *Torrent, index int) {

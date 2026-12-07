@@ -13,6 +13,7 @@ import { streamHost } from 'utils/Hosts'
 import { humanizeSize } from 'utils/Utils'
 
 import { TreeRow, TreeToolbar, TreeWrapper } from './style'
+import FileCacheButton from '../FileCacheButton'
 
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
 
@@ -78,7 +79,19 @@ const flattenTree = (node, depth, isOpen, out = []) => {
   return out
 }
 
-const AllFiles = memo(({ files, hash }) => {
+const AllFiles = memo(props => {
+  const {
+    files,
+    hash,
+    onCacheFile,
+    onMoveFile,
+    clearingCache,
+    cacheLabels,
+    manualFileBytes,
+    queuedCachePositions,
+    pendingCacheRequests,
+    manualCapacity,
+  } = props
   const { t } = useTranslation()
   // user choices: { [dirPath]: boolean }, everything else is opened/closed by default rules
   const [overrides, setOverrides] = useState({})
@@ -180,6 +193,22 @@ const AllFiles = memo(({ files, hash }) => {
               <span className='tree-size'>{formatSize(file.size)}</span>
               <span className='tree-actions'>
                 <span className='tree-action'>{renderCopyButton(file.name, file.path)}</span>
+                <span className='tree-action tree-cache-action'>
+                  <FileCacheButton
+                    compact
+                    fileId={file.id}
+                    fileLength={file.size}
+                    cachedBytes={manualFileBytes?.[file.id]}
+                    onCacheFile={onCacheFile}
+                    onMoveFile={onMoveFile}
+                    queuePosition={queuedCachePositions?.[file.id]}
+                    moving={pendingCacheRequests?.has(`move:${file.id}`)}
+                    clearing={clearingCache}
+                    manualCapacity={manualCapacity}
+                    status={cacheLabels?.[file.id]}
+                    disabled={clearingCache || Boolean(cacheLabels?.[file.id])}
+                  />
+                </span>
                 <span className='tree-action'>
                   <IconButton
                     component='a'

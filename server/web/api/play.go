@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"server/torr"
-	"server/torr/state"
 	"server/web/api/utils"
 )
 
@@ -53,7 +52,7 @@ func play(c *gin.Context) {
 		return
 	}
 
-	if tor.Stat == state.TorrentInDB {
+	if tor.InDB() {
 		tor, err = torr.AddTorrent(spec, tor.Title, tor.Poster, tor.Data, tor.Category)
 		if err != nil {
 			c.AbortWithError(http.StatusInternalServerError, err)

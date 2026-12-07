@@ -17,7 +17,14 @@ import (
 // Action: get, set, def
 type setsReqJS struct {
 	requestI
-	Sets *sets.BTSets `json:"sets,omitempty"`
+	Sets *settingsUpdate `json:"sets,omitempty"`
+}
+
+type settingsUpdate struct {
+	sets.BTSets
+	// Legacy clients omit these settings. Pointers distinguish that from an explicit reset.
+	ManualCacheSize *int64
+	ManualCachePath *string
 }
 
 // settings godoc
@@ -50,7 +57,18 @@ func settings(c *gin.Context) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "sets is empty"})
 			return
 		}
-		torr.SetSettings(req.Sets)
+		updated := &req.Sets.BTSets
+		if current := sets.BTsets; current != nil {
+			updated.ManualCacheSize = current.ManualCacheSize
+			updated.ManualCachePath = current.ManualCachePath
+		}
+		if req.Sets.ManualCacheSize != nil {
+			updated.ManualCacheSize = *req.Sets.ManualCacheSize
+		}
+		if req.Sets.ManualCachePath != nil {
+			updated.ManualCachePath = *req.Sets.ManualCachePath
+		}
+		torr.SetSettings(updated)
 		restartServices()
 		c.Status(200)
 		return

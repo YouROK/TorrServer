@@ -14,6 +14,7 @@ import {
 import { externalLink, useExternalMediaBase } from 'utils/MediaBase'
 
 import VideoPlayer from '../../VideoPlayer'
+import FileCacheButton from '../FileCacheButton'
 import { TableStyle, ShortTableWrapper, ShortTable } from './style'
 
 const { memo, useState } = require('react')
@@ -30,12 +31,41 @@ ptt.addHandler('season', /сезон[- |. ](\d{1,3})|(\d{1,3})[- |. ]сезон/
 })
 
 const Table = memo(
-  ({ playableFileList, viewedFileList, selectedSeason, seasonAmount, hash }) => {
+  ({
+    playableFileList,
+    viewedFileList,
+    selectedSeason,
+    seasonAmount,
+    hash,
+    onCacheFile,
+    onMoveFile,
+    clearingCache,
+    cacheLabels,
+    manualFileBytes,
+    queuedCachePositions,
+    pendingCacheRequests,
+    manualCapacity,
+  }) => {
     const { t } = useTranslation()
     const [unsupportedPlayers, setUnsupportedPlayers] = useState({})
     const gstRuntime = useGStreamerRuntime()
     const mediaBase = useExternalMediaBase()
     const preloadBuffer = fileId => fetch(`${streamHost()}?link=${hash}&index=${fileId}&preload`)
+    const renderCacheButton = (id, length) => (
+      <FileCacheButton
+        fileId={id}
+        fileLength={length}
+        cachedBytes={manualFileBytes?.[id]}
+        onCacheFile={onCacheFile}
+        onMoveFile={onMoveFile}
+        queuePosition={queuedCachePositions?.[id]}
+        moving={pendingCacheRequests?.has(`move:${id}`)}
+        clearing={clearingCache}
+        manualCapacity={manualCapacity}
+        status={cacheLabels?.[id]}
+        disabled={clearingCache || Boolean(cacheLabels?.[id])}
+      />
+    )
     const getFileLink = (path, id) =>
       `${streamHost()}/${encodeURIComponent(path.split('\\').pop().split('/').pop())}?link=${hash}&index=${id}&play`
     const getPlayer = (path, id) => {
@@ -111,6 +141,7 @@ const Table = memo(
                         <Button onClick={() => preloadBuffer(id)} variant='outlined' color='primary' size='small'>
                           {t('Preload')}
                         </Button>
+                        {renderCacheButton(id, length)}
                         {isApple && isInfuseUsed && (
                           <a style={{ textDecoration: 'none' }} href={infuseLink}>
                             <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
@@ -230,6 +261,7 @@ const Table = memo(
                     <Button onClick={() => preloadBuffer(id)} variant='outlined' color='primary' size='small'>
                       {t('Preload')}
                     </Button>
+                    {renderCacheButton(id, length)}
 
                     {isApple && isInfuseUsed && (
                       <a style={{ textDecoration: 'none' }} href={infuseLink}>

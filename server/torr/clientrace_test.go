@@ -12,6 +12,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"server/settings"
+	"server/torr/storage/torrstor"
 )
 
 // TestWriteStatusNilClient — ДЕТЕРМИНИРОВАННЫЙ контроль на nil-указателе.
@@ -117,23 +118,25 @@ func initTestGlobals(t *testing.T) {
 	}
 }
 
-// TestNewTorrentDoesNotDeadlock фиксирует требование к дисциплине блокировок в
-// NewTorrent: чтение bt.client берёт bt.mu.RLock, а код ниже берёт bt.mu.Lock()
-// для карты торрентов. Если read-lock удерживается через defer, RWMutex
-// блокируется сам на себе и КАЖДОЕ добавление торрента намертво зависает.
-//
-// Тест обязан проверять успешный путь AddTorrentSpec: при ошибке мы выходим
-// до bt.mu.Lock() и дедлок не воспроизводится, поэтому спецификация строится
-// из настоящего metainfo.
-func TestNewTorrentDoesNotDeadlock(t *testing.T) {
+func localBTServer(t *testing.T) *BTServer {
+	t.Helper()
 	initTestGlobals(t)
-
 	bt := NewBTS()
-	InitApiHelper(bt)
-	if err := bt.Connect(); err != nil {
-		t.Fatalf("Connect: %v", err)
+	bt.storage = torrstor.NewStorage(64 << 10)
+	bt.config = manualCachePeerConfig()
+	bt.config.DefaultStorage = bt.storage
+	var err error
+	bt.client, err = torrent.NewClient(bt.config)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer bt.Disconnect()
+	InitApiHelper(bt)
+	t.Cleanup(bt.Disconnect)
+	return bt
+}
+
+func TestNewTorrentDoesNotDeadlock(t *testing.T) {
+	bt := localBTServer(t)
 
 	info := metainfo.Info{
 		Name:        "deadlock-probe",
@@ -158,11 +161,9 @@ func TestNewTorrentDoesNotDeadlock(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			// спецификация могла не приняться — это ослабляет тест, поэтому
-			// сообщаем явно, а не молча считаем проверку успешной
-			t.Logf("ВНИМАНИЕ: AddTorrentSpec отверг спецификацию (%v), путь до bt.mu.Lock() не выполнен", err)
+			t.Fatal(err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("NewTorrent не вернулся за 30 c: bt.mu.RLock удерживается через defer, а ниже берётся bt.mu.Lock() — дедлок")
+		t.Fatal("NewTorrent did not finish adding a torrent with metadata")
 	}
 }
