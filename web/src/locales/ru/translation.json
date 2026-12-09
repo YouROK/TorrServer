@@ -436,5 +436,33 @@
     "Warnings": "Предупреждения разбора:",
     "Whitelist": "Белый список IP",
     "WhitelistHint": "Пустой список отключает whitelist. Пример: local:127.0.0.1 или 10.0.0.0/8"
+  },
+  "RemoteClient": {
+    "SaveToCheck": "Сохраните настройки, чтобы проверить подключение с ними",
+    "SelectFiles": "Файлы для загрузки",
+    "SelectAll": "Выбрать все",
+    "Send": "Отправить",
+    "NoFiles": "Выберите хотя бы один файл",
+    "ApiKey": "API-ключ",
+    "ApiKeyHint": "qBittorrent 5.2 и новее: Настройки → Веб-интерфейс → API-ключ. Если задан, используется вместо имени пользователя и пароля",
+    "AlreadyAdded": "Уже есть в {{client}}",
+    "Category": "Категория / метка",
+    "CategoryHint": "Необязательно: категория qBittorrent или метка Transmission",
+    "ConnectionSuccessful": "Подключено",
+    "Enable": "Включить удалённый торрент-клиент",
+    "EnableHint": "Добавляет действие «Отправить в» для торрентов и результатов поиска, передающее торрент в qBittorrent или Transmission для полной загрузки",
+    "Password": "Пароль",
+    "Paused": "Добавлять на паузе",
+    "SavePath": "Папка загрузки",
+    "SavePathHint": "Необязательно: путь на удалённом клиенте; если пусто, используется путь по умолчанию",
+    "SendFailed": "Не удалось отправить в {{client}}",
+    "SendTo": "Отправить в {{client}}",
+    "Sent": "Отправлено в {{client}}",
+    "Settings": "Удалённый торрент-клиент",
+    "CheckConnection": "Проверить подключение",
+    "Type": "Клиент",
+    "URL": "Адрес Web UI / RPC",
+    "URLHint": "Адрес Web UI qBittorrent (напр. http://host:8080) или RPC Transmission (напр. http://host:9091, путь /transmission/rpc добавляется, если не указан)",
+    "Username": "Имя пользователя"
   }
 }
