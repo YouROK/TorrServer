@@ -82,6 +82,14 @@ func NewTorrent(spec *torrent.TorrentSpec, bt *BTServer) (*Torrent, error) {
 			spec.InfoBytes = db.TorrentSpec.InfoBytes
 		}
 	}
+	if len(spec.InfoBytes) == 0 {
+		// opened before but not saved to the list: no need to ask peers again
+		if info := settings.GetMetainfo(spec.InfoHash); info != nil {
+			spec.InfoBytes = info
+			// refresh its time so torrents in use stay in the cache
+			go settings.SetMetainfo(spec.InfoHash, info)
+		}
+	}
 
 	// The read lock is taken and released explicitly, NOT with defer: the code below
 	// takes bt.mu.Lock() for the torrents map, and sync.RWMutex is not reentrant,
@@ -145,6 +153,8 @@ func (t *Torrent) WaitInfo() bool {
 	case <-torrent.GotInfo():
 		if t.TorrentSpec != nil && len(t.TorrentSpec.InfoBytes) == 0 {
 			t.TorrentSpec.InfoBytes = torrent.Metainfo().InfoBytes
+			// got it from peers: keep it for the next opening
+			go settings.SetMetainfo(t.TorrentSpec.InfoHash, t.TorrentSpec.InfoBytes)
 		}
 		if t.bt != nil {
 			// bt.storage is replaced by Connect under bt.mu; snapshot it under the
