@@ -436,5 +436,33 @@
     "Warnings": "Parse warnings:",
     "Whitelist": "IP whitelist",
     "WhitelistHint": "Leave empty to disable whitelist. Example: local:127.0.0.1 or 10.0.0.0/8"
+  },
+  "RemoteClient": {
+    "SaveToCheck": "Save the settings to check the connection with them",
+    "SelectFiles": "Files to download",
+    "SelectAll": "Select all",
+    "Send": "Send",
+    "NoFiles": "Select at least one file",
+    "ApiKey": "API key",
+    "ApiKeyHint": "qBittorrent 5.2 or later: Preferences → WebUI → API Key. When set, it is used instead of the username and password",
+    "AlreadyAdded": "Already in {{client}}",
+    "Category": "Category / label",
+    "CategoryHint": "Optional qBittorrent category or Transmission label",
+    "ConnectionSuccessful": "Connected",
+    "Enable": "Enable remote torrent client",
+    "EnableHint": "Adds a \"Send to\" action for torrents and search results that hands the torrent over to qBittorrent or Transmission for a full download",
+    "Password": "Password",
+    "Paused": "Add paused",
+    "SavePath": "Download directory",
+    "SavePathHint": "Optional path on the remote client; its default is used when empty",
+    "SendFailed": "Failed to send to {{client}}",
+    "SendTo": "Send to {{client}}",
+    "Sent": "Sent to {{client}}",
+    "Settings": "Remote torrent client",
+    "CheckConnection": "Test connection",
+    "Type": "Client",
+    "URL": "Web UI / RPC URL",
+    "URLHint": "qBittorrent Web UI address (e.g. http://host:8080) or Transmission RPC address (e.g. http://host:9091, /transmission/rpc is added when no path is given)",
+    "Username": "Username"
   }
 }
