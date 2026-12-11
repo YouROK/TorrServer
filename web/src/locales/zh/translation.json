@@ -1,4 +1,17 @@
 {
+  "GoogleCast": {
+    "Start": "Google Cast",
+    "Disconnect": "停止投放",
+    "Loading": "正在加载 Google Cast…",
+    "Connecting": "正在连接 Google Cast…",
+    "NoDevices": "没有可用的 Google Cast 设备",
+    "HTTPS": "Google Cast 需要 HTTPS 和兼容的浏览器。您仍可在本地播放。",
+    "Unavailable": "Google Cast 不可用。请使用兼容的浏览器并重新打开播放器，以重试加载 SDK。",
+    "Url": "媒体 URL 必须使用 HTTP(S)，可从接收设备访问，且不能包含登录凭据。请检查外部媒体地址，不能使用 localhost。",
+    "Media": "此类文件无法通过 Google Cast 直接投放。请使用受支持的 MP4、WebM、Ogg 或 HLS 流。",
+    "Session": "无法连接 Google Cast。请检查接收设备，然后重试。",
+    "Load": "接收设备无法加载此媒体流。请检查该设备的网络连接和媒体兼容性，然后重试。"
+  },
   "Torrents": "种子",
   "About": "关于",
   "Actions": "操作",
