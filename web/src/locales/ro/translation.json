@@ -1,4 +1,17 @@
 {
+  "GoogleCast": {
+    "Start": "Google Cast",
+    "Disconnect": "Opriți transmiterea",
+    "Loading": "Se încarcă Google Cast…",
+    "Connecting": "Se conectează la Google Cast…",
+    "NoDevices": "Niciun dispozitiv Google Cast disponibil",
+    "HTTPS": "Google Cast necesită HTTPS și un browser compatibil. Redarea locală rămâne disponibilă.",
+    "Unavailable": "Google Cast nu este disponibil. Folosiți un browser compatibil și redeschideți playerul pentru a încerca din nou să încărcați SDK-ul.",
+    "Url": "Dispozitivul receptor trebuie să poată accesa fluxul media printr-un URL HTTP(S) fără date de autentificare în adresă. Verificați adresa externă a fluxului. Adresa localhost nu poate fi folosită.",
+    "Media": "Acest tip de fișier nu poate fi transmis direct prin Google Cast. Folosiți un flux compatibil MP4, WebM, Ogg sau HLS.",
+    "Session": "Conectarea la Google Cast a eșuat. Verificați dispozitivul receptor și încercați din nou.",
+    "Load": "Dispozitivul receptor nu a putut încărca acest flux. Verificați accesul dispozitivului la rețea și compatibilitatea conținutului media, apoi încercați din nou."
+  },
   "Torrents": "Torrente",
   "About": "Despre",
   "Actions": "Acțiuni",
