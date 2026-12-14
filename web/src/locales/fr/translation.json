@@ -1,4 +1,17 @@
 {
+  "GoogleCast": {
+    "Start": "Google Cast",
+    "Disconnect": "Arrêter la diffusion",
+    "Loading": "Chargement de Google Cast…",
+    "Connecting": "Connexion à Google Cast…",
+    "NoDevices": "Aucun appareil Google Cast disponible",
+    "HTTPS": "Google Cast nécessite HTTPS et un navigateur compatible. La lecture locale reste possible.",
+    "Unavailable": "Google Cast est indisponible. Utilisez un navigateur compatible et rouvrez le lecteur pour réessayer de charger le SDK.",
+    "Url": "L'appareil de réception doit pouvoir accéder au flux via une URL HTTP(S) sans identifiants intégrés. Vérifiez l'adresse externe du flux. L'adresse localhost ne peut pas être utilisée.",
+    "Media": "Ce type de fichier ne peut pas être diffusé directement via Google Cast. Utilisez un flux MP4, WebM, Ogg ou HLS compatible.",
+    "Session": "Impossible de se connecter à Google Cast. Vérifiez l'appareil de réception, puis réessayez.",
+    "Load": "L'appareil de réception n'a pas pu charger ce flux. Vérifiez son accès au réseau et la compatibilité du média, puis réessayez."
+  },
   "Torrents": "Torrents",
   "About": "À propos",
   "Actions": "Actions",
