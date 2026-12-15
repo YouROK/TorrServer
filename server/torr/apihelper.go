@@ -142,6 +142,20 @@ func GetTorrent(hashHex string) *Torrent {
 	return tor
 }
 
+// FindTorrent returns a known torrent (active or saved in the DB) without
+// starting it, or nil. For an active torrent the info bytes are filled in once
+// the metadata has been received.
+func FindTorrent(hashHex string) *Torrent {
+	hash, ok := hashFromHex(hashHex)
+	if !ok {
+		return nil
+	}
+	if tor := bts.GetTorrent(hash); tor != nil {
+		return tor
+	}
+	return GetTorrentDB(hash)
+}
+
 func SetTorrent(hashHex, title, poster, category string, data string) *Torrent {
 	hash, ok := hashFromHex(hashHex)
 	if !ok {

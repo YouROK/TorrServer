@@ -27,6 +27,9 @@ func SetupRoute(route gin.IRouter) {
 
 	authorized.POST("/torrent/upload", torrentUpload)
 
+	authorized.GET("/remoteclient", remoteClientStatus)
+	authorized.POST("/remoteclient", remoteClientAdd)
+
 	authorized.POST("/cache", cache)
 
 	route.HEAD("/stream", stream)

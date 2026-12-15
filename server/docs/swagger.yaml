@@ -92,6 +92,50 @@ definitions:
       base:
         type: string
     type: object
+  api.remoteClientAddJS:
+    properties:
+      duplicate:
+        type: boolean
+      hash:
+        type: string
+    type: object
+  api.remoteClientAddReqJS:
+    properties:
+      files:
+        description: |-
+          Files to download, as file_stats ids of /torrents "get"; empty = all.
+          Needs the torrent metadata (known for TorrServer torrents and .torrent links).
+        items:
+          type: integer
+        type: array
+      hash:
+        description: Hash of a torrent known to TorrServer; or use Link.
+        type: string
+      link:
+        description: 'Link: magnet, http(s) .torrent, torrs:// or a bare info hash.'
+        type: string
+      title:
+        type: string
+    type: object
+  api.remoteClientErrorJS:
+    properties:
+      error:
+        example: remote client is disabled
+        type: string
+    type: object
+  api.remoteClientStatusJS:
+    properties:
+      enabled:
+        type: boolean
+      error:
+        description: Error tells why the client could not be reached (when enabled).
+        type: string
+      type:
+        type: string
+      version:
+        description: Version reported by the client when enabled and reachable.
+        type: string
+    type: object
   api.setsReqJS:
     properties:
       action:
@@ -264,6 +308,10 @@ definitions:
       readerReadAHead:
         description: in percent, 5%-100%, [...S__X__E...] [S-E] not clean
         type: integer
+      remoteClient:
+        allOf:
+        - $ref: '#/definitions/settings.RemoteClientConfig'
+        description: Remote torrent client (qBittorrent / Transmission)
       removeCacheOnDrop:
         type: boolean
       responsiveMode:
@@ -325,6 +373,35 @@ definitions:
     - CategoryDefault
     - CategoryManual
     - CategoryAll
+  settings.RemoteClientConfig:
+    properties:
+      apiKey:
+        description: qBittorrent >= 5.2 API key; used instead of Username/Password
+          when set
+        type: string
+      category:
+        description: optional qBittorrent category / Transmission label
+        type: string
+      enabled:
+        type: boolean
+      password:
+        type: string
+      paused:
+        description: add torrents in paused (stopped) state
+        type: boolean
+      savePath:
+        description: optional download directory on the remote client
+        type: string
+      type:
+        description: qbittorrent | transmission
+        type: string
+      url:
+        description: e.g. http://192.168.1.10:8080 (qBittorrent) or http://192.168.1.10:9091
+          (Transmission)
+        type: string
+      username:
+        type: string
+    type: object
   settings.TMDBConfig:
     properties:
       apikey:
@@ -1101,6 +1178,64 @@ paths:
       security:
       - BasicAuth: []
       summary: Get a M3U playlist with all torrents
+      tags:
+      - API
+  /remoteclient:
+    get:
+      description: Tells whether a remote torrent client (qBittorrent / Transmission)
+        is enabled and which one. When enabled, it connects with the saved settings
+        and returns the client version, or the connection error.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.remoteClientStatusJS'
+      security:
+      - BasicAuth: []
+      summary: Remote torrent client status
+      tags:
+      - API
+    post:
+      consumes:
+      - application/json
+      description: Sends a torrent (by hash of a TorrServer torrent, or by link) to
+        the configured qBittorrent / Transmission. "files" limits the download to
+        the given file ids.
+      parameters:
+      - description: 'Torrent to send: hash or link, optional title and files'
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.remoteClientAddReqJS'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.remoteClientAddJS'
+        "400":
+          description: Bad request or remote client disabled
+          schema:
+            $ref: '#/definitions/api.remoteClientErrorJS'
+        "404":
+          description: Torrent not found
+          schema:
+            $ref: '#/definitions/api.remoteClientErrorJS'
+        "409":
+          description: Files selected but torrent metadata unknown
+          schema:
+            $ref: '#/definitions/api.remoteClientErrorJS'
+        "502":
+          description: Remote client error
+          schema:
+            $ref: '#/definitions/api.remoteClientErrorJS'
+      security:
+      - BasicAuth: []
+      summary: Send a torrent to the remote torrent client
       tags:
       - API
   /search:
