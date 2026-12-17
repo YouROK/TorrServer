@@ -15,6 +15,8 @@ export default function MobileAppSettings({
   setIsSenPlayerUsed,
   isIinaUsed,
   setIsIinaUsed,
+  isMoventoUsed,
+  setIsMoventoUsed,
 }) {
   const { t } = useTranslation()
   const isMac = isMacOS()
@@ -83,6 +85,18 @@ export default function MobileAppSettings({
               labelPlacement='start'
             />
             <FormHelperText margin='none'>{t('SettingsDialog.UseSenPlayerHint')}</FormHelperText>
+          </>
+        )}
+        {isApple && (
+          <>
+            <FormControlLabel
+              control={
+                <Switch checked={isMoventoUsed} onChange={() => setIsMoventoUsed(prev => !prev)} color='secondary' />
+              }
+              label={t('SettingsDialog.UseMovento')}
+              labelPlacement='start'
+            />
+            <FormHelperText margin='none'>{t('SettingsDialog.UseMoventoHint')}</FormHelperText>
           </>
         )}
         {isMac && (

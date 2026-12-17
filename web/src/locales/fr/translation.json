@@ -335,6 +335,8 @@
     "UseIINAHint": "Ajouter un bouton de lecteur IINA à la liste de contenu du torrent (macOS uniquement)",
     "UseInfuse": "Demander d'ouvrir la vidéo dans Infuse",
     "UseInfuseHint": "Ajouter un bouton de lecteur Infuse à la liste de contenu du torrent",
+    "UseMovento": "Demander d'ouvrir la vidéo dans Movento",
+    "UseMoventoHint": "Ajouter un bouton de lecteur Movento à la liste de contenu du torrent",
     "UseSenPlayer": "Demander d'ouvrir la vidéo dans SenPlayer",
     "UseSenPlayerHint": "Ajouter un bouton SenPlayer à la liste de contenu du torrent",
     "UseVLC": "Demander d'ouvrir la vidéo dans VLC",
