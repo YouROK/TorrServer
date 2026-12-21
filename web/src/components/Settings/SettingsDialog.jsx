@@ -42,6 +42,7 @@ export default function SettingsDialog({ handleClose }) {
   const [isInfuseUsed, setIsInfuseUsed] = useState(JSON.parse(localStorage.getItem('isInfuseUsed')) ?? false)
   const [isSenPlayerUsed, setIsSenPlayerUsed] = useState(JSON.parse(localStorage.getItem('isSenPlayerUsed')) ?? false)
   const [isIinaUsed, setIsIinaUsed] = useState(JSON.parse(localStorage.getItem('isIinaUsed')) ?? false)
+  const [isMoventoUsed, setIsMoventoUsed] = useState(JSON.parse(localStorage.getItem('isMoventoUsed')) ?? false)
   const [gstAvailable, setGstAvailable] = useState(false)
   const [wafDirty, setWAFDirty] = useState(false)
 
@@ -90,6 +91,7 @@ export default function SettingsDialog({ handleClose }) {
     localStorage.setItem('isInfuseUsed', isInfuseUsed)
     localStorage.setItem('isSenPlayerUsed', isSenPlayerUsed)
     localStorage.setItem('isIinaUsed', isIinaUsed)
+    localStorage.setItem('isMoventoUsed', isMoventoUsed)
     notifyPlayerSettingsChanged()
   }
 
@@ -255,6 +257,8 @@ export default function SettingsDialog({ handleClose }) {
                   setIsSenPlayerUsed={setIsSenPlayerUsed}
                   isIinaUsed={isIinaUsed}
                   setIsIinaUsed={setIsIinaUsed}
+                  isMoventoUsed={isMoventoUsed}
+                  setIsMoventoUsed={setIsMoventoUsed}
                 />
               </TabPanel>
 
