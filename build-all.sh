@@ -67,7 +67,7 @@ cd "${ROOT}/server" || exit 1
 $GOBIN clean -i -r -cache # --modcache
 $GOBIN mod tidy
 
-BUILD_FLAGS="-ldflags=${LDFLAGS} -tags=nosqlite -trimpath"
+BUILD_FLAGS="-ldflags=${LDFLAGS} -tags='nosqlite purego' -trimpath"
 
 #####################################
 ### X86 build section
