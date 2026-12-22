@@ -61,12 +61,17 @@ const Table = memo(
     const isInfuseUsed = JSON.parse(localStorage.getItem('isInfuseUsed')) ?? false
     const isSenPlayerUsed = JSON.parse(localStorage.getItem('isSenPlayerUsed')) ?? false
     const isIinaUsed = JSON.parse(localStorage.getItem('isIinaUsed')) ?? false
+    const isMoventoUsed = JSON.parse(localStorage.getItem('isMoventoUsed')) ?? false
     const isStandalone = detectStandaloneApp()
     const isMac = isMacOS()
     const isApple = isAppleDevice()
     const shouldShowOpenLink =
       !isStandalone ||
-      (!(isApple && isInfuseUsed) && !(isApple && isSenPlayerUsed) && !isVlcUsed && !(isMac && isIinaUsed))
+      (!(isApple && isInfuseUsed) &&
+        !(isApple && isSenPlayerUsed) &&
+        !(isApple && isMoventoUsed) &&
+        !isVlcUsed &&
+        !(isMac && isIinaUsed))
 
     return !playableFileList?.length ? (
       'No playable files in this torrent'
@@ -95,6 +100,7 @@ const Table = memo(
               const fullLink = externalLink(link, mediaBase)
               const infuseLink = `infuse://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
               const senPlayerLink = `senplayer://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
+              const moventoLink = `movento://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
               const iinaLink = `iina://weblink?url=${encodeURIComponent(fullLink)}`
 
               return (
@@ -122,6 +128,13 @@ const Table = memo(
                           <a style={{ textDecoration: 'none' }} href={senPlayerLink}>
                             <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
                               {t('SenPlayer')}
+                            </Button>
+                          </a>
+                        )}
+                        {isApple && isMoventoUsed && (
+                          <a style={{ textDecoration: 'none' }} href={moventoLink}>
+                            <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
+                              Movento
                             </Button>
                           </a>
                         )}
@@ -188,6 +201,7 @@ const Table = memo(
             const fullLink = externalLink(link, mediaBase)
             const infuseLink = `infuse://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
             const senPlayerLink = `senplayer://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
+            const moventoLink = `movento://x-callback-url/play?url=${encodeURIComponent(fullLink)}`
             const iinaLink = `iina://weblink?url=${encodeURIComponent(fullLink)}`
 
             return (
@@ -243,6 +257,14 @@ const Table = memo(
                       <a style={{ textDecoration: 'none' }} href={senPlayerLink}>
                         <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
                           {t('SenPlayer')}
+                        </Button>
+                      </a>
+                    )}
+
+                    {isApple && isMoventoUsed && (
+                      <a style={{ textDecoration: 'none' }} href={moventoLink}>
+                        <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
+                          Movento
                         </Button>
                       </a>
                     )}

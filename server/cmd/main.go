@@ -31,33 +31,35 @@ import (
 )
 
 type args struct {
-	Port        string   `arg:"-p" help:"web server port (default 8090)"`
-	IPs         []string `arg:"-i,--ip,separate" help:"web server bind addr (repeatable; default empty binds all interfaces)"`
-	Ssl         bool     `help:"enables https"`
-	SslPort     string   `help:"web server ssl port, If not set, will be set to default 8091 or taken from db(if stored previously). Accepted if --ssl enabled."`
-	SslCert     string   `help:"path to ssl cert file. If not set, will be taken from db(if stored previously) or default self-signed certificate/key will be generated. Accepted if --ssl enabled."`
-	SslKey      string   `help:"path to ssl key file. If not set, will be taken from db(if stored previously) or default self-signed certificate/key will be generated. Accepted if --ssl enabled."`
-	Path        string   `arg:"-d" help:"database and config dir path"`
-	LogPath     string   `arg:"-l" help:"server log file path"`
-	WebLogPath  string   `arg:"-w" help:"web access log file path"`
-	RDB         bool     `arg:"-r" help:"start in read-only DB mode"`
-	HttpAuth    bool     `arg:"-a" help:"enable http auth on all requests"`
-	DontKill    bool     `arg:"-k" help:"don't kill server on signal"`
-	UI          bool     `arg:"-u" help:"open torrserver page in browser"`
-	TorrentsDir string   `arg:"-t" help:"autoload torrents from dir"`
-	TorrentAddr string   `help:"Torrent client address, like 127.0.0.1:1337 (default :PeersListenPort)"`
-	PubIPv4     string   `arg:"-4" help:"set public IPv4 addr"`
-	PubIPv6     string   `arg:"-6" help:"set public IPv6 addr"`
-	SearchWA    bool     `arg:"-s" help:"search without auth"`
-	MaxSize     string   `arg:"-m" help:"max allowed stream size (in Bytes)"`
-	TGToken     string   `arg:"-T" help:"telegram bot token"`
-	FusePath    string   `arg:"-f" help:"fuse mount path"`
-	WebDAV      bool     `help:"web dav enable"`
-	ProxyURL    string   `help:"proxy URL for BitTorrent traffic (http, socks4, socks5, socks5h), e.g. socks5://user:password@127.0.0.1:8080"`
-	ProxyMode   string   `help:"proxy mode: tracker (only HTTP trackers, default), peers (only peer connections), or full (all traffic)"`
-	ForceHTTPS  bool     `arg:"--force-https" help:"redirect all HTTP requests to HTTPS (requires --ssl)"`
-	HTTPSOnly   bool     `arg:"--https-only" help:"with --ssl, don't open the plain HTTP port (--port): everything is served over HTTPS only. Players and TVs need a trusted certificate"`
-	HTTPMedia   bool     `arg:"--http-media" help:"with --force-https, keep serving media URLs (/stream, /play, playlists) over plain HTTP for players and TVs that can't use HTTPS. Stream URLs and Basic auth credentials then travel unencrypted: use on trusted networks only"`
+	Port           string   `arg:"-p" help:"web server port (default 8090)"`
+	IPs            []string `arg:"-i,--ip,separate" help:"web server bind addr (repeatable; default empty binds all interfaces)"`
+	MDNSHostname   string   `arg:"--mdns-hostname" help:"Bonjour/mDNS hostname (without .local; default system hostname)"`
+	MDNSInterfaces []string `arg:"--mdns-interface,separate" help:"network interface(s) for Bonjour/mDNS advertisements (repeatable; default auto-select)"`
+	Ssl            bool     `help:"enables https"`
+	SslPort        string   `help:"web server ssl port, If not set, will be set to default 8091 or taken from db(if stored previously). Accepted if --ssl enabled."`
+	SslCert        string   `help:"path to ssl cert file. If not set, will be taken from db(if stored previously) or default self-signed certificate/key will be generated. Accepted if --ssl enabled."`
+	SslKey         string   `help:"path to ssl key file. If not set, will be taken from db(if stored previously) or default self-signed certificate/key will be generated. Accepted if --ssl enabled."`
+	Path           string   `arg:"-d" help:"database and config dir path"`
+	LogPath        string   `arg:"-l" help:"server log file path"`
+	WebLogPath     string   `arg:"-w" help:"web access log file path"`
+	RDB            bool     `arg:"-r" help:"start in read-only DB mode"`
+	HttpAuth       bool     `arg:"-a" help:"enable http auth on all requests"`
+	DontKill       bool     `arg:"-k" help:"don't kill server on signal"`
+	UI             bool     `arg:"-u" help:"open torrserver page in browser"`
+	TorrentsDir    string   `arg:"-t" help:"autoload torrents from dir"`
+	TorrentAddr    string   `help:"Torrent client address, like 127.0.0.1:1337 (default :PeersListenPort)"`
+	PubIPv4        string   `arg:"-4" help:"set public IPv4 addr"`
+	PubIPv6        string   `arg:"-6" help:"set public IPv6 addr"`
+	SearchWA       bool     `arg:"-s" help:"search without auth"`
+	MaxSize        string   `arg:"-m" help:"max allowed stream size (in Bytes)"`
+	TGToken        string   `arg:"-T" help:"telegram bot token"`
+	FusePath       string   `arg:"-f" help:"fuse mount path"`
+	WebDAV         bool     `help:"web dav enable"`
+	ProxyURL       string   `help:"proxy URL for BitTorrent traffic (http, socks4, socks5, socks5h), e.g. socks5://user:password@127.0.0.1:8080"`
+	ProxyMode      string   `help:"proxy mode: tracker (only HTTP trackers, default), peers (only peer connections), or full (all traffic)"`
+	ForceHTTPS     bool     `arg:"--force-https" help:"redirect all HTTP requests to HTTPS (requires --ssl)"`
+	HTTPSOnly      bool     `arg:"--https-only" help:"with --ssl, don't open the plain HTTP port (--port): everything is served over HTTPS only. Players and TVs need a trusted certificate"`
+	HTTPMedia      bool     `arg:"--http-media" help:"with --force-https, keep serving media URLs (/stream, /play, playlists) over plain HTTP for players and TVs that can't use HTTPS. Stream URLs and Basic auth credentials then travel unencrypted: use on trusted networks only"`
 }
 
 func (args) Version() string {
@@ -158,33 +160,35 @@ func main() {
 	}
 
 	settings.Args = &settings.ExecArgs{
-		Port:        params.Port,
-		IPs:         params.IPs,
-		Ssl:         params.Ssl,
-		SslPort:     params.SslPort,
-		SslCert:     params.SslCert,
-		SslKey:      params.SslKey,
-		Path:        params.Path,
-		LogPath:     params.LogPath,
-		WebLogPath:  params.WebLogPath,
-		RDB:         params.RDB,
-		HttpAuth:    params.HttpAuth,
-		DontKill:    params.DontKill,
-		UI:          params.UI,
-		TorrentsDir: params.TorrentsDir,
-		TorrentAddr: params.TorrentAddr,
-		PubIPv4:     params.PubIPv4,
-		PubIPv6:     params.PubIPv6,
-		SearchWA:    params.SearchWA,
-		MaxSize:     params.MaxSize,
-		TGToken:     params.TGToken,
-		FusePath:    params.FusePath,
-		WebDAV:      params.WebDAV,
-		ProxyURL:    params.ProxyURL,
-		ProxyMode:   params.ProxyMode,
-		ForceHTTPS:  params.ForceHTTPS,
-		HTTPMedia:   params.HTTPMedia,
-		HTTPSOnly:   params.HTTPSOnly,
+		Port:           params.Port,
+		IPs:            params.IPs,
+		MDNSHostname:   params.MDNSHostname,
+		MDNSInterfaces: params.MDNSInterfaces,
+		Ssl:            params.Ssl,
+		SslPort:        params.SslPort,
+		SslCert:        params.SslCert,
+		SslKey:         params.SslKey,
+		Path:           params.Path,
+		LogPath:        params.LogPath,
+		WebLogPath:     params.WebLogPath,
+		RDB:            params.RDB,
+		HttpAuth:       params.HttpAuth,
+		DontKill:       params.DontKill,
+		UI:             params.UI,
+		TorrentsDir:    params.TorrentsDir,
+		TorrentAddr:    params.TorrentAddr,
+		PubIPv4:        params.PubIPv4,
+		PubIPv6:        params.PubIPv6,
+		SearchWA:       params.SearchWA,
+		MaxSize:        params.MaxSize,
+		TGToken:        params.TGToken,
+		FusePath:       params.FusePath,
+		WebDAV:         params.WebDAV,
+		ProxyURL:       params.ProxyURL,
+		ProxyMode:      params.ProxyMode,
+		ForceHTTPS:     params.ForceHTTPS,
+		HTTPMedia:      params.HTTPMedia,
+		HTTPSOnly:      params.HTTPSOnly,
 	}
 
 	if params.ProxyURL != "" {
@@ -285,7 +289,6 @@ func watchTDir(dir string) {
 
 				// Long database operation is now safe
 				torr.SaveTorrentToDB(tor) // Save torrent metadata into SQLite database.
-				tor.Drop()                // Free RAM by removing torrent from active memory after processing.
 
 				// Safely remove the original torrent file before writing to database.
 				// This prevents reprocessing in case of repeated filesystem events.

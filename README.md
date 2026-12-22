@@ -206,6 +206,10 @@ On FreeBSD (TrueNAS/FreeNAS) you can use this plugin: <https://github.com/filka9
 
 - `--port PORT`, `-p PORT` - web server port (default 8090)
 - `--ip IP`, `-i IP` - web server bind addr (repeatable; default empty binds to all interfaces)
+- `--mdns-hostname HOST` - Bonjour/mDNS hostname without `.local` (default system hostname)
+- `--mdns-interface IFACE` - interface used for Bonjour/mDNS advertisements (repeatable; default auto-selects interfaces). When set, only addresses on the selected interfaces are advertised. This is separate from `--ip`, which controls the web server bind address.
+
+Example: `TorrServer-linux-amd64 --mdns-hostname torrserver-julserver --mdns-interface enP3p49s0`
 - `--ssl` - enables HTTPS for web server
 - `--sslport PORT` -  web server https port (default 8091). If not set, will be taken from db (if stored previously) or the default will be used.
 - `--sslcert PATH` -  path to SSL cert file. If not set, will be taken from db (if stored previously) or default self-signed certificate/key will be generated. Replacing the cert/key files (e.g. a certbot renewal) takes effect without a restart. An invalid user-supplied cert stops startup instead of being replaced.
@@ -238,7 +242,7 @@ On FreeBSD (TrueNAS/FreeNAS) you can use this plugin: <https://github.com/filka9
 Example:
 
 ```bash
-TorrServer-darwin-arm64 [--port PORT] [--ip IP ...] [--path PATH] [--logpath LOGPATH] [--weblogpath WEBLOGPATH] [--rdb] [--httpauth] [--dontkill] [--ui] [--torrentsdir TORRENTSDIR] [--torrentaddr TORRENTADDR] [--pubipv4 PUBIPV4] [--pubipv6 PUBIPV6] [--searchwa] [--maxsize MAXSIZE] [--tgtoken TGTOKEN] [--fusepath FUSEPATH] [--webdav] [--ssl] [--sslport PORT] [--sslcert PATH] [--sslkey PATH] [--force-https] [--http-media] [--https-only]
+TorrServer-darwin-arm64 [--port PORT] [--ip IP ...] [--mdns-hostname HOST] [--mdns-interface IFACE ...] [--path PATH] [--logpath LOGPATH] [--weblogpath WEBLOGPATH] [--rdb] [--httpauth] [--dontkill] [--ui] [--torrentsdir TORRENTSDIR] [--torrentaddr TORRENTADDR] [--pubipv4 PUBIPV4] [--pubipv6 PUBIPV6] [--searchwa] [--maxsize MAXSIZE] [--tgtoken TGTOKEN] [--fusepath FUSEPATH] [--webdav] [--ssl] [--sslport PORT] [--sslcert PATH] [--sslkey PATH] [--force-https] [--http-media] [--https-only]
 ```
 
 ### Running in Docker & Docker Compose
@@ -1112,4 +1116,7 @@ See [server/subs/README.md](server/subs/README.md) for the supported formats and
 - [vladikshkwok](https://github.com/vladikshkwok) Vladis.Shkarubov
 - [jayhemnani9910](https://github.com/jayhemnani9910) Jay Hemnani
 - [Drafteed](https://github.com/Drafteed) Artem Draft
+- [LLlnak](https://github.com/LLlnak)
+- [mvanhorn](https://github.com/mvanhorn) Matt Van Horn
+- [BL4DCP](https://github.com/BL4DCP)
 - and others
