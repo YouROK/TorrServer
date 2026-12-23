@@ -233,11 +233,24 @@ func getM3uList(tor *state.TorrentStatus, host string, fromLast bool, startIndex
 	return m3u
 }
 
+// extTrack lists external audio and subtitle files a player can add to a video.
+var extTrack = map[string]bool{
+	".aac": true, ".ac3": true, ".aiff": true, ".ape": true, ".dts": true, ".dtshd": true, ".eac3": true, ".ec3": true,
+	".flac": true, ".m4a": true, ".mka": true, ".mlp": true, ".mp2": true, ".mp3": true, ".mpa": true, ".oga": true,
+	".ogg": true, ".opus": true, ".thd": true, ".truehd": true, ".wav": true, ".wma": true, ".wv": true,
+	".ass": true, ".idx": true, ".mks": true, ".smi": true, ".srt": true, ".ssa": true, ".sub": true, ".sup": true,
+	".ttml": true, ".vtt": true,
+}
+
 func findFileNamesakes(files []*state.TorrentFileStat, file *state.TorrentFileStat) []*state.TorrentFileStat {
 	// find files with the same name in torrent
 	name := filepath.Base(strings.TrimSuffix(file.Path, filepath.Ext(file.Path)))
 	var namesakes []*state.TorrentFileStat
 	for _, f := range files {
+		// the folder is often named like the video, and then every file in it carries the name
+		if !extTrack[strings.ToLower(filepath.Ext(f.Path))] {
+			continue
+		}
 		if containsName(f.Path, name) { // external tracks always include name of videofile
 			if f != file { // exclude itself
 				namesakes = append(namesakes, f)
