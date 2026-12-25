@@ -121,11 +121,11 @@ var Mstile150x150png []byte
 //go:embed pages/site.webmanifest
 var Sitewebmanifest []byte
 
-//go:embed pages/static/js/main.771d90de.js
-var Staticjsmain771d90dejs []byte
+//go:embed pages/static/js/main.5d558189.js
+var Staticjsmain5d558189js []byte
 
-//go:embed pages/static/js/main.771d90de.js.LICENSE.txt
-var Staticjsmain771d90dejsLICENSEtxt []byte
+//go:embed pages/static/js/main.5d558189.js.LICENSE.txt
+var Staticjsmain5d558189jsLICENSEtxt []byte
 
-//go:embed pages/static/js/main.771d90de.js.map
-var Staticjsmain771d90dejsmap []byte
+//go:embed pages/static/js/main.5d558189.js.map
+var Staticjsmain5d558189jsmap []byte
