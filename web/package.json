@@ -5,7 +5,7 @@
   "dependencies": {
     "@material-ui/core": "^4.11.4",
     "@material-ui/icons": "^4.11.2",
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
     "clsx": "^1.1.1",
     "hls.js": "1.6.16",
     "https-browserify": "^1.0.0",
