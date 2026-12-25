@@ -19,12 +19,13 @@ import {
   FormControl,
   InputLabel,
 } from '@material-ui/core'
-import { CloudDownload as DownloadIcon, ArrowUpward, ArrowDownward } from '@material-ui/icons'
+import { CloudDownload as DownloadIcon, ArrowUpward, ArrowDownward, Send as SendIcon } from '@material-ui/icons'
 import { torznabSearchHost, torrentsHost, settingsHost, searchHost } from 'utils/Hosts'
 import useOnStandaloneAppOutsideClick from 'utils/useOnStandaloneAppOutsideClick'
 import { StyledDialog, StyledHeader } from 'style/CustomMaterialUiStyles'
 import { parseSizeToBytes, formatSizeToClassicUnits } from 'utils/Utils'
 import { getMoviePosters, shortenTitleForPosterSearch } from 'components/Add/helpers'
+import { sendToRemoteClient, useRemoteClient } from 'utils/RemoteClient'
 
 import { Content } from './style'
 
@@ -45,6 +46,7 @@ export default function SearchDialog({ handleClose }) {
   const fullScreen = useMediaQuery('@media (max-width:930px)')
   const isMobile = useMediaQuery('(max-width:600px)')
   const ref = useOnStandaloneAppOutsideClick(handleClose)
+  const remoteClient = useRemoteClient()
 
   useEffect(() => {
     axios
@@ -117,6 +119,23 @@ export default function SearchDialog({ handleClose }) {
       setSuccessMsg(t('Torznab.TorrentAddedSuccessfully'))
     } catch (error) {
       setErrorMsg(t('Torznab.FailedToAddTorrent'))
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  const handleSendToRemote = async item => {
+    const link = item.Magnet || item.Link
+    if (!link) {
+      setErrorMsg(t('Torznab.NoLinkFound'))
+      return
+    }
+    setAdding(true)
+    try {
+      const { duplicate } = await sendToRemoteClient({ link, title: item.Title })
+      setSuccessMsg(t(duplicate ? 'RemoteClient.AlreadyAdded' : 'RemoteClient.Sent', { client: remoteClient.name }))
+    } catch (error) {
+      setErrorMsg(`${t('RemoteClient.SendFailed', { client: remoteClient.name })}: ${error.message}`)
     } finally {
       setAdding(false)
     }
@@ -283,7 +302,11 @@ export default function SearchDialog({ handleClose }) {
                 const formattedSize = formatSizeToClassicUnits(sizeBytes)
                 return (
                   <div key={item.Hash || item.Link || index}>
-                    <ListItem button onClick={() => handleAdd(item)}>
+                    <ListItem
+                      button
+                      onClick={() => handleAdd(item)}
+                      style={remoteClient.enabled ? { paddingRight: isMobile ? 80 : 104 } : undefined}
+                    >
                       <ListItemText
                         primary={item.Title}
                         secondary={
@@ -307,6 +330,17 @@ export default function SearchDialog({ handleClose }) {
                         }}
                       />
                       <ListItemSecondaryAction>
+                        {remoteClient.enabled && (
+                          <IconButton
+                            aria-label={t('RemoteClient.SendTo', { client: remoteClient.name })}
+                            title={t('RemoteClient.SendTo', { client: remoteClient.name })}
+                            onClick={() => handleSendToRemote(item)}
+                            disabled={adding}
+                            size={isMobile ? 'small' : 'medium'}
+                          >
+                            <SendIcon color='secondary' />
+                          </IconButton>
+                        )}
                         <IconButton
                           edge='end'
                           aria-label='add'
@@ -328,7 +362,7 @@ export default function SearchDialog({ handleClose }) {
       </Content>
 
       <Snackbar open={!!successMsg} autoHideDuration={1500} onClose={handleAlertClose} message={successMsg} />
-      <Snackbar open={!!errorMsg} autoHideDuration={1500} onClose={handleAlertClose} message={errorMsg} />
+      <Snackbar open={!!errorMsg} autoHideDuration={4000} onClose={handleAlertClose} message={errorMsg} />
 
       <div
         style={{

@@ -33,6 +33,26 @@ type TMDBConfig struct {
 	ImageURLRu string // Image URL for Russian users (default: https://imagetmdb.com)
 }
 
+// Remote torrent client types supported by RemoteClientConfig.Type.
+const (
+	RemoteClientQBittorrent  = "qbittorrent"
+	RemoteClientTransmission = "transmission"
+)
+
+// RemoteClientConfig describes an external torrent client (qBittorrent Web API
+// or Transmission RPC) that torrents can be handed over to for a full download.
+type RemoteClientConfig struct {
+	Enabled  bool
+	Type     string // qbittorrent | transmission
+	URL      string // e.g. http://192.168.1.10:8080 (qBittorrent) or http://192.168.1.10:9091 (Transmission)
+	Username string
+	Password string
+	ApiKey   string // qBittorrent >= 5.2 API key; used instead of Username/Password when set
+	SavePath string // optional download directory on the remote client
+	Category string // optional qBittorrent category / Transmission label
+	Paused   bool   // add torrents in paused (stopped) state
+}
+
 type BTSets struct {
 	// Cache
 	CacheSize       int64 // in byte, def 64 MB
@@ -68,6 +88,9 @@ type BTSets struct {
 
 	// TMDB
 	TMDBSettings TMDBConfig
+
+	// Remote torrent client (qBittorrent / Transmission)
+	RemoteClient RemoteClientConfig
 
 	// BT Config
 	EnableIPv6        bool

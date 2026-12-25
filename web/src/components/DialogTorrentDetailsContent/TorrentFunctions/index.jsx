@@ -1,12 +1,14 @@
 import axios from 'axios'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { playlistTorrHost, torrentsHost, viewedHost } from 'utils/Hosts'
 import { CopyToClipboard } from 'react-copy-to-clipboard'
-import { Button } from '@material-ui/core'
+import { Button, Snackbar } from '@material-ui/core'
 import ptt from 'parse-torrent-title'
 import { useTranslation } from 'react-i18next'
+import { useRemoteClient } from 'utils/RemoteClient'
 
 import { SmallLabel, MainSectionButtonGroup } from './style'
+import RemoteClientSendDialog from './RemoteClientSendDialog'
 import { SectionSubName } from '../style'
 
 const TorrentFunctions = memo(
@@ -22,6 +24,9 @@ const TorrentFunctions = memo(
     const fullPlaylistLink = `${playlistTorrHost()}/${encodeURIComponent(name || title || 'file')}.m3u?link=${hash}&m3u`
     const partialPlaylistLink = `${fullPlaylistLink}&fromlast`
     const magnet = `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name || title)}`
+    const remoteClient = useRemoteClient()
+    const [isSendDialogOpen, setIsSendDialogOpen] = useState(false)
+    const [remoteMsg, setRemoteMsg] = useState('')
 
     return (
       <>
@@ -79,7 +84,25 @@ const TorrentFunctions = memo(
               {t('CopyHash')}
             </Button>
           </CopyToClipboard>
+          {remoteClient.enabled && (
+            <Button onClick={() => setIsSendDialogOpen(true)} variant='contained' color='primary' size='large'>
+              {t('RemoteClient.SendTo', { client: remoteClient.name })}
+            </Button>
+          )}
         </MainSectionButtonGroup>
+        {isSendDialogOpen && (
+          <RemoteClientSendDialog
+            hash={hash}
+            title={title || name}
+            clientName={remoteClient.name}
+            onClose={() => setIsSendDialogOpen(false)}
+            onDone={msg => {
+              setIsSendDialogOpen(false)
+              setRemoteMsg(msg)
+            }}
+          />
+        )}
+        <Snackbar open={!!remoteMsg} autoHideDuration={4000} onClose={() => setRemoteMsg('')} message={remoteMsg} />
       </>
     )
   },
