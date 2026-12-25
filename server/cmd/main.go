@@ -69,8 +69,6 @@ func (args) Version() string {
 var params args
 
 func main() {
-	runtime.GOMAXPROCS(runtime.NumCPU())
-
 	arg.MustParse(&params)
 
 	if params.Path == "" {
