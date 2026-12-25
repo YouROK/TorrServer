@@ -66,8 +66,13 @@ func (bt *BTServer) Connect() error {
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 	var err error
-	bt.configure()
+	if err = bt.configure(); err != nil {
+		return err
+	}
 	bt.client, err = torrent.NewClient(bt.config)
+	if err == nil {
+		maintainDHT(bt.client)
+	}
 	bt.torrents = make(map[metainfo.Hash]*Torrent)
 	InitApiHelper(bt)
 
@@ -84,7 +89,11 @@ func (bt *BTServer) Disconnect() {
 	}
 }
 
-func (bt *BTServer) configure() {
+func (bt *BTServer) configure() error {
+	dhtNodes, err := ParseDHTNodes(settings.Args.DHTNodes)
+	if err != nil {
+		return err
+	}
 	blocklist, _ := utils.ReadBlockedIP()
 	bt.config = torrent.NewDefaultClientConfig()
 
@@ -113,6 +122,7 @@ func (bt *BTServer) configure() {
 	// bt.config.DisableWebseeds = false  //	NE
 	bt.config.NoDefaultPortForwarding = settings.BTsets.DisableUPNP
 	bt.config.NoDHT = settings.BTsets.DisableDHT
+	bt.config.DhtStartingNodes = withExtraDHTNodes(dhtNodes, bt.config.DhtStartingNodes)
 	bt.config.DisablePEX = settings.BTsets.DisablePEX
 	bt.config.NoUpload = settings.BTsets.DisableUpload
 	bt.config.IPBlocklist = blocklist
@@ -158,8 +168,6 @@ func (bt *BTServer) configure() {
 
 	log.Println("Client config:", settings.BTsets)
 
-	var err error
-
 	// set public IPv4
 	if settings.PubIPv4 != "" {
 		if ip4 := net.ParseIP(settings.PubIPv4); ip4.To4() != nil && !isPrivateIP(ip4) {
@@ -203,6 +211,7 @@ func (bt *BTServer) configure() {
 	if bt.config.PublicIp6 != nil {
 		log.Println("PublicIp6:", bt.config.PublicIp6)
 	}
+	return nil
 }
 
 func (bt *BTServer) configureProxy() error {

@@ -10,6 +10,7 @@ replace (
 require (
 	github.com/agnivade/levenshtein v1.2.2
 	github.com/alexflint/go-arg v1.6.1
+	github.com/anacrolix/dht/v2 v2.24.0
 	github.com/anacrolix/dms v1.7.2
 	github.com/anacrolix/log v0.18.0
 	github.com/anacrolix/missinggo/v2 v2.13.0
@@ -53,7 +54,6 @@ require (
 	github.com/alecthomas/atomic v0.1.0-alpha2 // indirect
 	github.com/alexflint/go-scalar v1.2.0 // indirect
 	github.com/anacrolix/chansync v0.7.0 // indirect
-	github.com/anacrolix/dht/v2 v2.24.0 // indirect
 	github.com/anacrolix/envpprof v1.5.0 // indirect
 	github.com/anacrolix/ffprobe v1.1.0 // indirect
 	github.com/anacrolix/generics v0.2.0 // indirect
