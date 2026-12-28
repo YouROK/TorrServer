@@ -73,6 +73,8 @@ func TestMalformedHashIsNotFound(t *testing.T) {
 		{"set", "/torrents", `{"action":"set","hash":"zz","title":"x"}`, http.StatusOK},
 		{"drop", "/torrents", `{"action":"drop","hash":"zz"}`, http.StatusOK},
 		{"cache", "/cache", `{"action":"get","hash":"zz"}`, http.StatusNotFound},
+		{"cache policy", "/cache", `{"action":"policy","hash":"zz"}`, http.StatusBadRequest},
+		{"saved download", "/cache", `{"action":"download","hash":"zz"}`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

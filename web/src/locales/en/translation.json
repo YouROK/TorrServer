@@ -1,4 +1,30 @@
 {
+  "TorrentCache": {
+    "Title": "Cache for this torrent",
+    "Inherit": "Leave a field blank to inherit the server setting.",
+    "CacheMB": "Cache limit, MiB",
+    "Preload": "Preload, %",
+    "ReadAhead": "Read ahead, %",
+    "SaveSettings": "Save torrent settings",
+    "SaveHint": "Enter values and press Save torrent settings. Closing the window discards unsaved changes.",
+    "Saved": "Torrent settings saved.",
+    "FullHint": "Download every file in this torrent to disk. For a series, this means the entire torrent.",
+    "Download": "Download fully and keep",
+    "Pause": "Pause download",
+    "Protected": "Downloaded data is protected from eviction and removal on disconnect.",
+    "Release": "Return to ordinary cache",
+    "ReleaseConfirm": "Remove protection? Downloaded pieces may be evicted to meet the cache limit.",
+    "RequestFailed": "Could not update cache settings.",
+    "State": {
+      "idle": "Ordinary cache",
+      "saved": "Data protected",
+      "pending": "Waiting to download",
+      "downloading": "Downloading fully",
+      "paused": "Download paused",
+      "complete": "Fully downloaded and saved",
+      "error": "Download error"
+    }
+  },
   "GoogleCast": {
     "Start": "Google Cast",
     "Disconnect": "Stop casting",

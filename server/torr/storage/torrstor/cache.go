@@ -28,6 +28,8 @@ type Cache struct {
 	capacity int64
 	filled   int64
 	hash     metainfo.Hash
+	policy   atomic.Pointer[settings.TorrentCachePolicy]
+	diskPath string
 
 	pieceLength int64
 	pieceCount  int
@@ -72,9 +74,17 @@ func (c *Cache) Init(info *metainfo.Info, hash metainfo.Hash) {
 	c.pieceLength = info.PieceLength
 	c.pieceCount = info.NumPieces()
 	c.hash = hash
-
+	p := settings.GetTorrentCachePolicy(hash.HexString())
+	c.policy.Store(&p)
 	if settings.BTsets.UseDisk {
-		name := filepath.Join(settings.BTsets.TorrentsSavePath, hash.HexString())
+		c.diskPath = settings.BTsets.TorrentsSavePath
+	}
+	if p.DiskPath != "" {
+		c.diskPath = p.DiskPath
+	}
+
+	if c.diskPath != "" {
+		name := filepath.Join(c.diskPath, hash.HexString())
 		err := os.MkdirAll(name, 0o777)
 		if err != nil {
 			log.TLogln("Error create dir:", err)
@@ -152,8 +162,10 @@ func (c *Cache) Close() error {
 
 	c.storage.removeCache(c.hash)
 
-	if settings.BTsets.RemoveCacheOnDrop {
-		name := filepath.Join(settings.BTsets.TorrentsSavePath, c.hash.HexString())
+	c.muRemove.Lock()
+	defer c.muRemove.Unlock()
+	if settings.BTsets.RemoveCacheOnDrop && !c.Policy().Keep {
+		name := filepath.Join(c.diskPath, c.hash.HexString())
 		if name != "" && name != "/" {
 			for _, v := range c.getPieces() {
 				if v.dPiece != nil {
@@ -225,7 +237,7 @@ func (c *Cache) GetState() *state.CacheState {
 		})
 	}
 
-	cState.Capacity = c.capacity
+	cState.Capacity = c.Capacity()
 	cState.PiecesLength = c.pieceLength
 	cState.PiecesCount = c.pieceCount
 	cState.Hash = c.hash.HexString()
@@ -245,13 +257,16 @@ func (c *Cache) cleanPieces() {
 		return // Cleanup is already in progress in another goroutine
 	}
 	defer c.muRemove.Unlock()
+	if c.Policy().Keep {
+		return
+	}
 
 	c.isRemove.Store(true)
 	defer func() { c.isRemove.Store(false) }()
 
 	remPieces := c.getRemPieces()
-	if c.filled > c.capacity {
-		rems := (c.filled-c.capacity)/c.pieceLength + 1
+	if capacity := c.Capacity(); c.filled > capacity {
+		rems := (c.filled-capacity)/c.pieceLength + 1
 		for _, p := range remPieces {
 			c.removePiece(p)
 			rems--
@@ -417,6 +432,10 @@ func (c *Cache) CloseReader(r *Reader) {
 }
 
 func (c *Cache) clearPriority() {
+	// Full-download readers own their priorities until the explicit release action.
+	if c.Policy().Keep {
+		return
+	}
 	if c.torrent == nil {
 		return
 	}
@@ -454,5 +473,5 @@ func (c *Cache) GetCapacity() int64 {
 	if c == nil {
 		return 0
 	}
-	return c.capacity
+	return c.Capacity()
 }

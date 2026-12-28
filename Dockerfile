@@ -56,7 +56,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM alpine
 
 ENV TS_CONF_PATH="/opt/ts/config"
-ENV TS_LOG_PATH="/opt/ts/log"
+ENV TS_LOG_PATH="/opt/ts/log/torrserver.log"
 ENV TS_TORR_DIR="/opt/ts/torrents"
 ENV TS_PORT=8090
 ENV GODEBUG=madvdontneed=1

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"server/torrshash"
@@ -56,6 +57,7 @@ type Torrent struct {
 	closed <-chan struct{}
 
 	progressTicker *time.Ticker
+	fullDownload   atomic.Bool
 }
 
 func NewTorrent(spec *torrent.TorrentSpec, bt *BTServer) (*Torrent, error) {
@@ -293,6 +295,9 @@ func (t *Torrent) updateRA() {
 }
 
 func (t *Torrent) expired() bool {
+	if t.fullDownload.Load() {
+		return false
+	}
 	if t.cache == nil {
 		return false
 	}

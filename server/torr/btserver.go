@@ -70,6 +70,9 @@ func (bt *BTServer) Connect() error {
 	bt.client, err = torrent.NewClient(bt.config)
 	bt.torrents = make(map[metainfo.Hash]*Torrent)
 	InitApiHelper(bt)
+	if err == nil {
+		go bt.resumeSavedDownloads()
+	}
 
 	return err
 }
