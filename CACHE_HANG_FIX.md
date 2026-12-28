@@ -41,6 +41,24 @@ normal Go builds use the same source. See its LOCAL_CHANGES.md.
 - Torrent cache policy persistence tests pass. The linux/arm64 build succeeds
   and the RouterOS Docker TAR passes crane validate.
 
+## Router validation after installation
+
+Ten minutes of continuous full download completed with 285 list/policy checks
+and 19 cache-chart checks. Maximum response times were 150 ms for the list,
+62 ms for policy and 470 ms for the chart. Downloaded bytes increased by
+843087872 (about 804 MiB); no stall occurred during this bounded observation.
+Pause returned in 817 ms and resume in 26 ms. Keep stayed enabled, stored
+bytes did not decrease, and downloading was left active.
+
+A previously saved torrent still had 21996469876 stored bytes in 1312 pieces.
+This checks stored size, not a complete content rehash or full playback.
+The installed binary SHA256 matched the release binary; global settings and
+the 14-torrent list were preserved. Movie data stayed in the original mount.
+
+Linux race-detector, low-space conditions and large multi-file downloads still
+need separate validation. This observation does not guarantee all stalls are
+eliminated. UI assets are unchanged from cache.3; its UI tests/build were not
+rerun for this backend-only change.
+
 Private diagnostic stacks, router settings and torrent lists are not included
-in this source tree. Real-device validation must additionally check version,
-HTTP latency, download progress and protected stored bytes after installation.
+in this source tree.
