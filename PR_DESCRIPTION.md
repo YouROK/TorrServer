@@ -22,7 +22,7 @@ The first implementation downloads all files in a torrent. Selecting specific
 episodes/files, bandwidth scheduling and dedicated retention quotas could be
 separate follow-ups. External filesystem cleanup is outside this protection.
 
-Validation performed locally on Windows with Go 1.27.1:
+Validation performed locally on Windows (cache.2 ARM64 build: Go 1.25.7):
 
 - Cache-policy settings tests, including failed persistence and zero preload.
 - Storage, torrent engine and authenticated API tests.
