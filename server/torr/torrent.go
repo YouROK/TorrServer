@@ -234,7 +234,8 @@ func (t *Torrent) watch() {
 	for {
 		select {
 		case <-t.progressTicker.C:
-			go t.progressEvent()
+			// A slow sample must not queue another goroutine every second.
+			t.progressEvent()
 		case <-t.closed:
 			return
 		}
@@ -264,7 +265,8 @@ func (t *Torrent) progressEvent() {
 		t.BytesWrittenData = st.BytesWritten.Int64()
 
 		if t.cache != nil {
-			t.PreloadedBytes = t.cache.GetState().Filled
+			// Progress needs only bytes, not a per-piece priority snapshot.
+			t.PreloadedBytes = t.cache.FilledBytes()
 		}
 	} else {
 		t.DownloadSpeed = 0

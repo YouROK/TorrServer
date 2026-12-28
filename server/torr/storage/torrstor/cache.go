@@ -206,6 +206,16 @@ func (c *Cache) AdjustRA(readahead int64) {
 	}
 }
 
+// FilledBytes avoids allocating a complete cache map and acquiring the torrent
+// client lock for every piece on each one-second progress sample.
+func (c *Cache) FilledBytes() int64 {
+	var filled int64
+	for _, p := range c.getPieces() {
+		filled += p.Size
+	}
+	return filled
+}
+
 func (c *Cache) GetState() *state.CacheState {
 	cState := new(state.CacheState)
 
