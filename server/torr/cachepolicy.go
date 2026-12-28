@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/anacrolix/torrent"
 
 	"server/settings"
 	"server/torr/storage/diskspace"
@@ -178,56 +179,48 @@ func (job *savedDownload) run(ctx context.Context, key string) {
 	defer job.tor.fullDownload.Store(false)
 	var downloadErr error
 	job.tor.muTorrent.Lock()
-	torrent := job.tor.Torrent
+	tor := job.tor.Torrent
 	job.tor.muTorrent.Unlock()
-	if torrent == nil {
+	if tor == nil {
 		downloadErr = errors.New("torrent closed")
 	} else {
-		for _, file := range torrent.Files() {
-			if ctx.Err() != nil {
+		// Request every file directly. A streaming reader only requests a small
+		// moving window, rereads the saved prefix on resume, and Close does not
+		// interrupt a read waiting for an unavailable piece in our torrent fork.
+		files := tor.Files()
+		for _, file := range files {
+			file.SetPriority(torrent.PiecePriorityNormal)
+		}
+		defer func() {
+			// Remove only this job's file priorities; playback readers retain
+			// their own priorities and Keep continues to protect the disk data.
+			for _, file := range files {
+				file.SetPriority(torrent.PiecePriorityNone)
+			}
+		}()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+	download:
+		for {
+			if tor.BytesCompleted() == tor.Length() {
 				break
 			}
-			reader := file.NewReader()
-			reader.SetReadahead(4 << 20)
-			stop := make(chan struct{})
-			// Close a blocked reader on pause, disconnect, or low disk space.
-			var monitor sync.WaitGroup
-			monitor.Add(1)
-			go func() {
-				defer monitor.Done()
-				ticker := time.NewTicker(time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						reader.Close()
-						return
-					case <-torrent.Closed():
-						reader.Close()
-						return
-					case <-stop:
-						return
-					case <-ticker.C:
-						free, err := diskspace.Available(job.tor.cache.DiskPath())
-						if err != nil || free < 16<<20 {
-							savedDownloads.Lock()
-							job.err = "download stopped: disk space is unavailable or low"
-							savedDownloads.Unlock()
-							reader.Close()
-							return
-						}
-						savedDownloads.Lock()
-						job.remaining = torrent.Length() - torrent.BytesCompleted()
-						savedDownloads.Unlock()
-					}
-				}
-			}()
-			_, downloadErr = io.Copy(io.Discard, reader)
-			close(stop)
-			monitor.Wait()
-			reader.Close()
-			if downloadErr != nil {
+			free, err := diskspace.Available(job.tor.cache.DiskPath())
+			if err != nil || free < 16<<20 {
+				downloadErr = errors.New("download stopped: disk space is unavailable or low")
 				break
+			}
+			savedDownloads.Lock()
+			job.remaining = tor.Length() - tor.BytesCompleted()
+			savedDownloads.Unlock()
+			select {
+			case <-ctx.Done():
+				downloadErr = ctx.Err()
+				break download
+			case <-tor.Closed():
+				downloadErr = errors.New("torrent closed")
+				break download
+			case <-ticker.C:
 			}
 		}
 	}
@@ -240,7 +233,7 @@ func (job *savedDownload) run(ctx context.Context, key string) {
 		if job.err == "" {
 			job.err = downloadErr.Error()
 		}
-	} else if torrent != nil && torrent.BytesCompleted() == torrent.Length() {
+	} else if tor != nil && tor.BytesCompleted() == tor.Length() {
 		job.state = "complete"
 		p := settings.GetTorrentCachePolicy(key)
 		p.Download = false

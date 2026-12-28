@@ -6,6 +6,7 @@
     "Preload": "Preload, %",
     "ReadAhead": "Read ahead, %",
     "SaveSettings": "Save torrent settings",
+    "UseGlobal": "Use global settings",
     "SaveHint": "Enter values and press Save torrent settings. Closing the window discards unsaved changes.",
     "Saved": "Torrent settings saved.",
     "FullHint": "Download every file in this torrent to disk. For a series, this means the entire torrent.",

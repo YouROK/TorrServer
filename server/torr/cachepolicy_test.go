@@ -32,7 +32,8 @@ func TestSavedDownloadSurvivesGlobalCacheReductionAndReconnect(t *testing.T) {
 	settings.BTsets.CacheSize = 5 << 20
 	settings.BTsets.RemoveCacheOnDrop = true
 	settings.BTsets.TorrentDisconnectTimeout = 30
-	data := bytes.Repeat([]byte("test movie data! "), 65536)
+	// Exceed both the old 4 MiB reader window and the global cache budget.
+	data := bytes.Repeat([]byte("test movie data! "), 8*65536)
 	info := metainfo.Info{Name: "movie.bin", PieceLength: 16 << 10, Length: int64(len(data))}
 	for start := 0; start < len(data); start += int(info.PieceLength) {
 		end := min(start+int(info.PieceLength), len(data))
@@ -140,9 +141,65 @@ func TestSavedDownloadSurvivesGlobalCacheReductionAndReconnect(t *testing.T) {
 	if settings.GetTorrentCachePolicy(key).Keep {
 		t.Fatal("explicit release did not unpin")
 	}
+	t.Run("pause without peers", func(t *testing.T) {
+		testPauseSavedDownloadWithoutPeersReturnsAndKeepsCache(t, bt)
+	})
 }
 
 type fixtureSeed []byte
+
+func testPauseSavedDownloadWithoutPeersReturnsAndKeepsCache(t *testing.T, bt *BTServer) {
+	settings.BTsets.UseDisk = true
+	settings.BTsets.TorrentsSavePath = t.TempDir()
+	info := metainfo.Info{Name: "unavailable.bin", PieceLength: 1024, Length: 1024, Pieces: make([]byte, 20)}
+	mi := metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(info)}
+	spec := &torrent.TorrentSpec{InfoBytes: mi.InfoBytes, InfoHash: mi.HashInfoBytes()}
+	tor, err := NewTorrent(spec, bt)
+	if err != nil || !tor.GotInfo() {
+		t.Fatalf("open torrent: %v", err)
+	}
+	defer tor.Close()
+	key := spec.InfoHash.HexString()
+	if err := StartSavedDownload(key); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for tor.Torrent.PieceState(0).Priority == torrent.PiecePriorityNone && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tor.Torrent.PieceState(0).Priority == torrent.PiecePriorityNone {
+		t.Fatal("full download did not request its missing piece")
+	}
+	done := make(chan error, 1)
+	go func() { done <- PauseSavedDownload(key, false) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("pause blocked waiting for a piece with no available peers")
+		tor.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("pause remained blocked after closing the torrent")
+		}
+	}
+	p := settings.GetTorrentCachePolicy(key)
+	if !p.Keep || p.Download {
+		t.Fatalf("pause must retain protection and disable downloading: %+v", p)
+	}
+	if tor.Torrent.Files()[0].Priority() != torrent.PiecePriorityNone {
+		t.Fatal("paused background job still requests file downloads")
+	}
+	if err := StartSavedDownload(key); err != nil {
+		t.Fatal("resume after pause:", err)
+	}
+	if err := PauseSavedDownload(key, false); err != nil {
+		t.Fatal("pause after resume:", err)
+	}
+}
 
 func (s fixtureSeed) Close() error { return nil }
 func (s fixtureSeed) OpenTorrent(*metainfo.Info, metainfo.Hash) (tsStorage.TorrentImpl, error) {

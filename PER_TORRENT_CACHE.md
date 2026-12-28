@@ -12,6 +12,10 @@ dialog with the cross discards unsaved edits. Reopen the details to see the
 saved values. Leaving a field empty inherits the current server-wide setting,
 not the factory default. Only the fields you fill override that torrent.
 
+**Use global settings** immediately resets all three overrides after a successful
+server response. It preserves retention and the active download state. Empty
+fields can also be saved normally; percentages reset to null and cache size to zero.
+
 The limit is in MiB: `70000` means 73,400,320,000 bytes (about 68.36 GiB).
 Preload is the amount buffered before playback starts; read-ahead is the share
 of the ordinary cache kept ahead of the playback position. These fields do not
@@ -26,6 +30,12 @@ must be enabled before starting the first retained download. Every file in the
 selected torrent is downloaded, including all episodes in a series torrent.
 Downloads run in the background and report progress and errors independently
 of the playback/preload buffer. A torrent can be watched during download.
+No additional preload or cache-fill action is needed after pressing this button.
+
+The cache.3 implementation requests all files using the engine's file priorities.
+It does not sequentially reread the retained prefix to advance a streaming reader.
+Pause cancels the task and removes its file priorities without waiting for a peer
+to supply a missing piece; playback readers keep their own priorities.
 
 Retained pieces bypass cache eviction and RemoveCacheOnDrop. The original disk
 path and protection are persisted separately from global settings, so shrinking
@@ -59,6 +69,12 @@ Use explicit actions `download`, `pause`, and `release` with the same hash.
 The response contains policy, task state, completed bytes, total bytes, and an
 optional error. Removing protection does not itself delete files immediately.
 
+Reset all ordinary overrides while preserving keep/download:
+
+```json
+{"action":"set_policy","hash":"<infohash>","policy":{"cache_size":0,"preload":null,"read_ahead":null}}
+```
+
 ## Scope and limitations
 
 - A retained task currently covers the entire torrent, not individual episodes.
@@ -77,6 +93,15 @@ It downloads a torrent fully, closes its seed, reduces the cache, reconnects the
 engine with different global storage settings, and reads the saved bytes back
 without a peer. Unit tests cover persistence, inheritance, zero preload,
 disconnect protection, individual limits, invalid requests and UI actions.
+The generated download is 8.5 MiB, exceeding both the old 4 MiB streaming window
+and the 5 MiB global cache budget. A no-peer subtest verifies that pause returns,
+retains protection, releases background file priorities and permits resume.
+
+The cache.3 Linux ARM64 binary was cross-compiled on Windows with Go 1.27.1.
+On hAP ax3 / RouterOS 7.25.3 it resumed an incomplete retained download and
+downloaded additional data; an actual pause returned in under a second and
+resume preserved the downloaded byte count and protection. This confirms
+progress and pause/resume, not completion of the entire large torrent.
 
 On hAP ax3 / RouterOS 7.25.3, a retained 21,996,469,876-byte torrent kept all
 1,312 piece paths and sizes after reducing the default cache to 2 GiB and

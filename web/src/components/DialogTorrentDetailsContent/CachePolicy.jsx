@@ -5,6 +5,13 @@ import { useTranslation } from 'react-i18next'
 import { cacheHost } from 'utils/Hosts'
 import { humanizeSize } from 'utils/Utils'
 
+const inheritedPolicy = { cache_size: 0, preload: null, read_ahead: null }
+const policyFields = policy => ({
+  cache: policy.cache_size ? policy.cache_size / (1024 * 1024) : '',
+  preload: policy.preload ?? '',
+  ahead: policy.read_ahead ?? '',
+})
+
 export default function CachePolicy({ hash, onPolicy }) {
   const { t } = useTranslation()
   const [status, setStatus] = useState()
@@ -29,11 +36,7 @@ export default function CachePolicy({ hash, onPolicy }) {
         setStatus(data)
         onPolicy(data.policy)
         if (!initialized.current) {
-          setFields({
-            cache: data.policy.cache_size ? data.policy.cache_size / (1024 * 1024) : '',
-            preload: data.policy.preload ?? '',
-            ahead: data.policy.read_ahead ?? '',
-          })
+          setFields(policyFields(data.policy))
           initialized.current = true
         }
       } catch (err) {
@@ -59,7 +62,10 @@ export default function CachePolicy({ hash, onPolicy }) {
       })
       setStatus(data)
       onPolicy(data.policy)
-      if (name === 'set_policy') setSaved(true)
+      if (name === 'set_policy') {
+        setFields(policyFields(data.policy))
+        setSaved(true)
+      }
     } catch (err) {
       setError(err.response?.data?.error || t('TorrentCache.RequestFailed'))
     } finally {
@@ -94,8 +100,9 @@ export default function CachePolicy({ hash, onPolicy }) {
           variant='outlined'
           inputProps={{ min, max, step: 1 }}
           onChange={event => {
+            const { value } = event.target
             setSaved(false)
-            setFields(current => ({ ...current, [key]: event.target.value }))
+            setFields(current => ({ ...current, [key]: value }))
           }}
         />
       ))}
@@ -112,6 +119,14 @@ export default function CachePolicy({ hash, onPolicy }) {
         }
       >
         {t('TorrentCache.SaveSettings')}
+      </Button>
+      <Button
+        disabled={busy || !status}
+        variant='outlined'
+        color='secondary'
+        onClick={() => action('set_policy', inheritedPolicy)}
+      >
+        {t('TorrentCache.UseGlobal')}
       </Button>
       {saved && <p role='status'>{t('TorrentCache.Saved')}</p>}
       <p>{t('TorrentCache.FullHint')}</p>
