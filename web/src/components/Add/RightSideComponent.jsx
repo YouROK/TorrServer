@@ -188,7 +188,7 @@ export default function RightSideComponent({
 
         <PosterWrapper>
           <Poster poster={+isPosterUrlCorrect}>
-            {isPosterUrlCorrect ? <img src={posterUrl} alt='poster' /> : <NoImageIcon />}
+            {isPosterUrlCorrect ? <img referrerPolicy='no-referrer' src={posterUrl} alt='poster' /> : <NoImageIcon />}
           </Poster>
 
           <PosterSuggestions>
@@ -197,7 +197,7 @@ export default function RightSideComponent({
               .slice(0, 12)
               .map(url => (
                 <PosterSuggestionsItem onClick={() => userChangesPosterUrl(url)} key={url}>
-                  <img src={url} alt='poster' />
+                  <img referrerPolicy='no-referrer' src={url} alt='poster' />
                 </PosterSuggestionsItem>
               ))}
           </PosterSuggestions>

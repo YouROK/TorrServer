@@ -408,7 +408,11 @@ const Torrent = ({ torrent }) => {
     <>
       <TorrentCard>
         <TorrentCardPoster isPoster={poster} onClick={handleClickOpenEditDialog}>
-          {poster ? <img src={poster} alt='poster' loading='lazy' decoding='async' /> : <NoImageIcon />}
+          {poster ? (
+            <img referrerPolicy='no-referrer' src={poster} alt='poster' loading='lazy' decoding='async' />
+          ) : (
+            <NoImageIcon />
+          )}
         </TorrentCardPoster>
 
         <TorrentCardButtons>
