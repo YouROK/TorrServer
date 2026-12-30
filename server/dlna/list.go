@@ -3,6 +3,7 @@ package dlna
 import (
 	"fmt"
 	"net/url"
+	urlpath "path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -338,6 +339,9 @@ func getTorrentMeta(path, host string) (ret interface{}) {
 		}
 		meta := upnpav.Container{Object: obj, ChildCount: 1}
 		return meta
+	} else if obj := getFileMeta(path, host); obj != nil {
+		// file object meta: the same media item (class and res) as listed by BrowseDirectChildren
+		return obj
 	} else {
 		file := filepath.Base(path)
 		id := url.PathEscape(path)
@@ -365,24 +369,9 @@ func loadTorrent(path, host string) (ret []interface{}) {
 		return
 	}
 
-	tor := torr.GetTorrent(hash)
+	tor := waitTorrentFiles(hash)
 	if tor == nil {
-		log.TLogln("Dlna error get info from torrent", hash)
 		return
-	}
-	if len(tor.Files()) == 0 {
-		time.Sleep(time.Millisecond * 200)
-		timeout := time.Now().Add(time.Second * 60)
-		for {
-			tor = torr.GetTorrent(hash)
-			if len(tor.Files()) > 0 {
-				break
-			}
-			time.Sleep(time.Millisecond * 200)
-			if time.Now().After(timeout) {
-				return
-			}
-		}
 	}
 	parent := "%2F" + tor.TorrentSpec.InfoHash.HexString()
 	files := tor.Status().FileStats
@@ -393,6 +382,86 @@ func loadTorrent(path, host string) (ret []interface{}) {
 		}
 	}
 	return
+}
+
+// waitTorrentFiles gets (and if needed activates) the torrent and waits about 60s for its file list.
+func waitTorrentFiles(hash string) *torr.Torrent {
+	tor := torr.GetTorrent(hash)
+	if tor == nil {
+		log.TLogln("Dlna error get info from torrent", hash)
+		return nil
+	}
+	if len(tor.Files()) == 0 {
+		time.Sleep(time.Millisecond * 200)
+		timeout := time.Now().Add(time.Second * 60)
+		for {
+			tor = torr.GetTorrent(hash)
+			if tor == nil {
+				return nil
+			}
+			if len(tor.Files()) > 0 {
+				break
+			}
+			time.Sleep(time.Millisecond * 200)
+			if time.Now().After(timeout) {
+				return nil
+			}
+		}
+	}
+	return tor
+}
+
+// getFileMeta returns the media item for a "/<hash>/<file path>" object: the same object
+// BrowseDirectChildren lists, so clients that resolve an item via BrowseMetadata
+// (e.g. Kodi before playback) get its upnp:class and res. Returns nil if not found.
+func getFileMeta(path, host string) interface{} {
+	hash, _, ok := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if !ok || !isHashPath(hash) {
+		return nil
+	}
+	tor := waitTorrentFiles(hash)
+	if tor == nil {
+		return nil
+	}
+	return fileMetaFromStats(path, host, tor.TorrentSpec.InfoHash.HexString(), tor.Name(), tor.Status().FileStats)
+}
+
+// fileMetaFromStats builds the BrowseMetadata answer for a file object path from the torrent's file list.
+func fileMetaFromStats(objPath, host, hash, torrName string, files []*state.TorrentFileStat) interface{} {
+	parent := "%2F" + hash
+	file := findFileByObjectPath(parent, objPath, files)
+	if file == nil {
+		return nil
+	}
+	return fileItem(parent, host, hash, torrName, file)
+}
+
+// fileObjectID is the ObjectID of a torrent file item.
+func fileObjectID(parent, filePath string) string {
+	return parent + "%2F" + url.PathEscape(filePath)
+}
+
+// findFileByObjectPath finds the file whose ObjectID decodes to objPath. dms decodes an
+// ObjectID with url.QueryUnescape and path.Clean before calling the handlers, so the
+// candidate IDs are decoded the same way (e.g. "+" in a file name arrives as a space).
+// That decoding is lossy ("A+B" and "A B" collide), so an ambiguous match returns nil
+// rather than possibly the wrong file.
+func findFileByObjectPath(parent, objPath string, files []*state.TorrentFileStat) *state.TorrentFileStat {
+	var found *state.TorrentFileStat
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		p, err := url.QueryUnescape(fileObjectID(parent, f.Path))
+		if err != nil || urlpath.Clean(p) != objPath {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = f
+	}
+	return found
 }
 
 func getLink(host, path string) string {
@@ -412,6 +481,11 @@ func getLink(host, path string) string {
 }
 
 func getObjFromTorrent(path, parent, host string, torr *torr.Torrent, file *state.TorrentFileStat) (ret interface{}) {
+	return fileItem(parent, host, torr.TorrentSpec.InfoHash.HexString(), torr.Name(), file)
+}
+
+// fileItem builds the DLNA item (class and res) for a media file of a torrent; nil for non-media files.
+func fileItem(parent, host, hash, torrName string, file *state.TorrentFileStat) (ret interface{}) {
 	mime, err := mt.MimeTypeByPath(file.Path)
 	if err != nil {
 		if settings.BTsets.EnableDebug {
@@ -428,10 +502,10 @@ func getObjFromTorrent(path, parent, host string, torr *torr.Torrent, file *stat
 	}
 
 	// Only the subfolders will be displayed
-	fileName := strings.TrimPrefix(filepath.ToSlash(file.Path), filepath.Base(torr.Name())+"/")
+	fileName := strings.TrimPrefix(filepath.ToSlash(file.Path), filepath.Base(torrName)+"/")
 
 	obj := upnpav.Object{
-		ID:         parent + "%2F" + url.PathEscape(file.Path),
+		ID:         fileObjectID(parent, file.Path),
 		ParentID:   parent,
 		Restricted: 1,
 		Title:      fileName,
@@ -444,7 +518,7 @@ func getObjFromTorrent(path, parent, host string, torr *torr.Torrent, file *stat
 		Res:    make([]upnpav.Resource, 0, 1),
 	}
 	// pathPlay := "stream/" + url.PathEscape(file.Path) + "?link=" + torr.TorrentSpec.InfoHash.HexString() + "&play&index=" + strconv.Itoa(file.Id)
-	pathPlay := "play/" + torr.TorrentSpec.InfoHash.HexString() + "/" + strconv.Itoa(file.Id)
+	pathPlay := "play/" + hash + "/" + strconv.Itoa(file.Id)
 	item.Res = append(item.Res, upnpav.Resource{
 		URL: getLink(host, pathPlay),
 		ProtocolInfo: fmt.Sprintf("http-get:*:%s:%s", mime, dlna.ContentFeatures{
