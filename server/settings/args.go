@@ -30,6 +30,7 @@ type ExecArgs struct {
 	ForceHTTPS     bool
 	HTTPMedia      bool
 	HTTPSOnly      bool
+	DHTNodes       []string
 }
 
 var Args *ExecArgs
