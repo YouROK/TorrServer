@@ -195,14 +195,26 @@ func RemTorrent(hashHex string) {
 	if !ok {
 		return
 	}
+	p := sets.GetTorrentCachePolicy(hash.HexString())
+	cachePath := ""
+	if sets.BTsets.UseDisk {
+		cachePath = sets.BTsets.TorrentsSavePath
+	}
+	if p.DiskPath != "" {
+		cachePath = p.DiskPath
+	}
+	if p.Keep || p.Download {
+		_ = PauseSavedDownload(hashHex, false)
+	}
+	defer sets.RemoveTorrentCachePolicy(hash.HexString())
 
 	// Download the torrent before deleting it to get the "closed" status
 	torr := bts.GetTorrent(hash)
 	if torr == nil {
 		// If the torrent isn't in memory, just delete it from the database and the files
 		RemTorrentDB(hash)
-		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
+		if cachePath != "" {
+			name := filepath.Join(cachePath, hash.HexString())
 			os.RemoveAll(name)
 		}
 		return
@@ -222,8 +234,8 @@ func RemTorrent(hashHex string) {
 		}
 
 		// Now we can safely delete the files from the disk
-		if sets.BTsets.UseDisk && hashHex != "" && hashHex != "/" {
-			name := filepath.Join(sets.BTsets.TorrentsSavePath, hash.HexString())
+		if cachePath != "" {
+			name := filepath.Join(cachePath, hash.HexString())
 			if _, err := os.Stat(name); err == nil {
 				log.TLogln("Removing cache files for:", hashHex)
 				os.RemoveAll(name)
@@ -364,14 +376,21 @@ func WriteStatus(w io.Writer) {
 }
 
 func Preload(torr *Torrent, index int) {
-	cache := float32(sets.BTsets.CacheSize)
-	preload := float32(sets.BTsets.PreloadCache)
-	size := int64((cache / 100.0) * preload)
+	p := sets.GetTorrentCachePolicy(torr.Hash().HexString())
+	capacity := sets.BTsets.CacheSize
+	preload := sets.BTsets.PreloadCache
+	if p.CacheSize > 0 {
+		capacity = p.CacheSize
+	}
+	if p.Preload != nil {
+		preload = *p.Preload
+	}
+	size := capacity / 100 * int64(preload)
 	if size <= 0 {
 		return
 	}
-	if size > sets.BTsets.CacheSize {
-		size = sets.BTsets.CacheSize
+	if size > capacity {
+		size = capacity
 	}
 	torr.Preload(index, size)
 }

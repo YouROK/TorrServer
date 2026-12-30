@@ -31,6 +31,7 @@ import {
 import { DownlodSpeedWidget, UploadSpeedWidget, PeersWidget, SizeWidget, StatusWidget, CategoryWidget } from './widgets'
 import TorrentFunctions from './TorrentFunctions'
 import { isFilePlayable } from './helpers'
+import CachePolicy from './CachePolicy'
 
 const Loader = () => (
   <div style={{ minHeight: '80vh', display: 'grid', placeItems: 'center' }}>
@@ -41,6 +42,7 @@ const Loader = () => (
 export default function DialogTorrentDetailsContent({ closeDialog, torrent }) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(true)
+  const [cachePolicy, setCachePolicy] = useState({})
   const [isDetailedCacheView, setIsDetailedCacheView] = useState(false)
   const [viewedFileList, setViewedFileList] = useState()
   const [playableFileList, setPlayableFileList] = useState()
@@ -103,7 +105,7 @@ export default function DialogTorrentDetailsContent({ closeDialog, torrent }) {
     })
   }, [hash])
 
-  const preloadPerc = settings?.PreloadCache
+  const preloadPerc = cachePolicy.preload ?? settings?.PreloadCache
   const preloadSize = (Capacity / 100) * preloadPerc
   const bufferSize = preloadSize > 33554432 ? preloadSize : 33554432 // Not less than 32MB
 
@@ -136,14 +138,19 @@ export default function DialogTorrentDetailsContent({ closeDialog, torrent }) {
       <DialogHeader
         onClose={closeDialog}
         title={isDetailedCacheView ? t('DetailedCacheView.header') : t('TorrentDetails')}
-        {...(isDetailedCacheView && { onBack: () => setIsDetailedCacheView(false) })}
+        {...(isDetailedCacheView && {
+          onBack: () => setIsDetailedCacheView(false),
+        })}
       />
 
       <div
         style={{
           minHeight: '80vh',
           overflow: 'auto',
-          ...(isDetailedCacheView && { display: 'flex', flexDirection: 'column' }),
+          ...(isDetailedCacheView && {
+            display: 'flex',
+            flexDirection: 'column',
+          }),
         }}
       >
         {isLoading ? (
@@ -216,6 +223,7 @@ export default function DialogTorrentDetailsContent({ closeDialog, torrent }) {
               </SectionHeader>
 
               <TorrentCache isMini cache={cache} isSnakeDebugMode={isSnakeDebugMode} />
+              <CachePolicy hash={hash} onPolicy={setCachePolicy} />
               <Button
                 style={{ marginTop: '30px' }}
                 variant='contained'

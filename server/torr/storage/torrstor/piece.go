@@ -27,7 +27,7 @@ func NewPiece(id int, cache *Cache) *Piece {
 		cache: cache,
 	}
 
-	if !settings.BTsets.UseDisk {
+	if cache.diskPath == "" && !settings.BTsets.UseDisk {
 		p.mPiece = NewMemPiece(p)
 	} else {
 		p.dPiece = NewDiskPiece(p)

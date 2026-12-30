@@ -28,8 +28,9 @@ FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine AS builder
 WORKDIR /opt/src/server
 
 # Modules get their own layer (a plain layer, so the gha cache keeps it too):
-# it is reused until go.mod/go.sum change
+# it is reused until go.mod/go.sum or the local torrent dependency changes
 COPY ./server/go.mod ./server/go.sum ./
+COPY ./server/third_party/torrent ./third_party/torrent
 RUN go mod download
 
 COPY . /opt/src
@@ -56,7 +57,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM alpine
 
 ENV TS_CONF_PATH="/opt/ts/config"
-ENV TS_LOG_PATH="/opt/ts/log"
+ENV TS_LOG_PATH="/opt/ts/log/torrserver.log"
 ENV TS_TORR_DIR="/opt/ts/torrents"
 ENV TS_PORT=8090
 ENV GODEBUG=madvdontneed=1

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"server/torrshash"
@@ -56,6 +57,7 @@ type Torrent struct {
 	closed <-chan struct{}
 
 	progressTicker *time.Ticker
+	fullDownload   atomic.Bool
 }
 
 func NewTorrent(spec *torrent.TorrentSpec, bt *BTServer) (*Torrent, error) {
@@ -232,7 +234,8 @@ func (t *Torrent) watch() {
 	for {
 		select {
 		case <-t.progressTicker.C:
-			go t.progressEvent()
+			// A slow sample must not queue another goroutine every second.
+			t.progressEvent()
 		case <-t.closed:
 			return
 		}
@@ -262,7 +265,8 @@ func (t *Torrent) progressEvent() {
 		t.BytesWrittenData = st.BytesWritten.Int64()
 
 		if t.cache != nil {
-			t.PreloadedBytes = t.cache.GetState().Filled
+			// Progress needs only bytes, not a per-piece priority snapshot.
+			t.PreloadedBytes = t.cache.FilledBytes()
 		}
 	} else {
 		t.DownloadSpeed = 0
@@ -293,6 +297,9 @@ func (t *Torrent) updateRA() {
 }
 
 func (t *Torrent) expired() bool {
+	if t.fullDownload.Load() {
+		return false
+	}
 	if t.cache == nil {
 		return false
 	}

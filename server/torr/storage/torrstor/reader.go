@@ -9,7 +9,6 @@ import (
 	"github.com/anacrolix/torrent"
 
 	"server/log"
-	"server/settings"
 )
 
 type Reader struct {
@@ -46,7 +45,7 @@ func newReader(file *torrent.File, cache *Cache) *Reader {
 	cache.muReaders.Lock()
 	if cache.isClosed.Load() || cache.readers == nil {
 		cache.muReaders.Unlock()
-// The cache is already closed: Close() has set readers (and pieces) to nil. We return nil to avoid a panic when writing to a nil map.
+		// The cache is already closed: Close() has set readers (and pieces) to nil. We return nil to avoid a panic when writing to a nil map.
 		r.isClosed = true
 		if r.Reader != nil {
 			_ = r.Reader.Close()
@@ -177,14 +176,14 @@ func (r *Reader) getPieceNum(offset int64) int {
 }
 
 func (r *Reader) getOffsetRange() (int64, int64) {
-	prc := int64(settings.BTsets.ReaderReadAHead)
+	prc := r.cache.ReadAhead()
 	readers := int64(r.getUseReaders())
 	if readers == 0 {
 		readers = 1
 	}
 
-	beginOffset := r.offset - (r.cache.capacity/readers)*(100-prc)/100
-	endOffset := r.offset + (r.cache.capacity/readers)*prc/100
+	beginOffset := r.offset - (r.cache.Capacity()/readers)*(100-prc)/100
+	endOffset := r.offset + (r.cache.Capacity()/readers)*prc/100
 
 	if beginOffset < 0 {
 		beginOffset = 0
