@@ -10,6 +10,7 @@ type Viewed struct {
 	Hash      string  `json:"hash"`
 	FileIndex int     `json:"file_index"`
 	TimeCode  float64 `json:"timecode"`
+	Duration  float64 `json:"duration,omitempty"`
 }
 
 func readIndexes(buf []byte) map[int]float64 {
@@ -40,6 +41,20 @@ func SetViewed(vv *Viewed) {
 	} else {
 		log.TLogln("Error set viewed:", err)
 	}
+
+	// Duration has the same "index: seconds" format, under its own key.
+	// A request without duration keeps the stored value, except on reset (timecode 0).
+	d := readIndexes(tdb.Get("Duration", vv.Hash))
+	if vv.Duration > 0 {
+		d[vv.FileIndex] = vv.Duration
+	} else if _, ok := d[vv.FileIndex]; ok && vv.TimeCode == 0 {
+		delete(d, vv.FileIndex)
+	} else {
+		return
+	}
+	if buf, err := json.Marshal(d); err == nil {
+		tdb.Set("Duration", vv.Hash, buf)
+	}
 }
 
 func RemViewed(vv *Viewed) {
@@ -53,6 +68,7 @@ func RemViewed(vv *Viewed) {
 		}
 	} else {
 		tdb.Rem("Viewed", vv.Hash)
+		tdb.Rem("Duration", vv.Hash)
 	}
 }
 
@@ -63,9 +79,10 @@ func ListViewed(hash string) []*Viewed {
 			return []*Viewed{}
 		}
 		m := readIndexes(buf)
+		d := readIndexes(tdb.Get("Duration", hash))
 		var ret []*Viewed
 		for i, tc := range m {
-			ret = append(ret, &Viewed{Hash: hash, FileIndex: i, TimeCode: tc})
+			ret = append(ret, &Viewed{Hash: hash, FileIndex: i, TimeCode: tc, Duration: d[i]})
 		}
 		return ret
 	} else {
@@ -77,8 +94,9 @@ func ListViewed(hash string) []*Viewed {
 				continue
 			}
 			m := readIndexes(buf)
+			d := readIndexes(tdb.Get("Duration", key))
 			for i, tc := range m {
-				ret = append(ret, &Viewed{Hash: key, FileIndex: i, TimeCode: tc})
+				ret = append(ret, &Viewed{Hash: key, FileIndex: i, TimeCode: tc, Duration: d[i]})
 			}
 		}
 		return ret
