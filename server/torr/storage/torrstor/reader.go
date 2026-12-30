@@ -21,9 +21,9 @@ type Reader struct {
 	cache    *Cache
 	isClosed bool
 
-	// ctx is the lifetime of whoever consumes the data (an HTTP request, ReadFile).
-	// Set once by SetContext before the first Read.
-	ctx context.Context
+	// Reads end when either the consumer cancels or this reader closes.
+	ctx        context.Context
+	cancelRead context.CancelFunc
 
 	// inFlight counts reads and seeks inside the underlying reader; guarded by mu.
 	inFlight int
@@ -38,6 +38,7 @@ func newReader(file *torrent.File, cache *Cache) *Reader {
 	r := new(Reader)
 	r.file = file
 	r.Reader = file.NewReader()
+	r.ctx, r.cancelRead = context.WithCancel(context.Background())
 
 	r.SetReadahead(0)
 	r.cache = cache
@@ -46,7 +47,8 @@ func newReader(file *torrent.File, cache *Cache) *Reader {
 	cache.muReaders.Lock()
 	if cache.isClosed.Load() || cache.readers == nil {
 		cache.muReaders.Unlock()
-// The cache is already closed: Close() has set readers (and pieces) to nil. We return nil to avoid a panic when writing to a nil map.
+		// The cache is already closed: Close() has set readers (and pieces) to nil. We return nil to avoid a panic when writing to a nil map.
+		r.cancelRead()
 		r.isClosed = true
 		if r.Reader != nil {
 			_ = r.Reader.Close()
@@ -60,34 +62,29 @@ func newReader(file *torrent.File, cache *Cache) *Reader {
 }
 
 func (r *Reader) Seek(offset int64, whence int) (n int64, err error) {
-	if r.isClosed {
+	if _, ok := r.beginIO(); !ok {
 		return 0, io.EOF
 	}
-	switch whence {
-	case io.SeekStart:
-		r.offset = offset
-	case io.SeekCurrent:
-		r.offset += offset
-	case io.SeekEnd:
-		r.offset = r.file.Length() + offset
-	}
-	r.beginIO()
 	defer r.endIO()
 	n, err = r.Reader.Seek(offset, whence)
-	r.offset = n
+	r.mu.Lock()
+	if err == nil {
+		r.offset = n
+	}
 	r.lastAccess = time.Now().Unix()
+	r.mu.Unlock()
 	return
 }
 
 func (r *Reader) Read(p []byte) (n int, err error) {
 	err = io.EOF
-	if r.isClosed {
+	ctx, ok := r.beginIO()
+	if !ok {
 		return
 	}
+	defer r.endIO()
 	if r.file.Torrent() != nil && r.file.Torrent().Info() != nil {
-		r.beginIO()
-		defer r.endIO()
-		n, err = r.readBackend(p)
+		n, err = r.Reader.ReadContext(ctx, p)
 
 		// samsung tv fix xvid/divx
 		//if r.offset == 0 && len(p) >= 192 {
@@ -107,31 +104,36 @@ func (r *Reader) Read(p []byte) (n int, err error) {
 		//	}
 		//}
 
+		r.mu.Lock()
 		r.offset += int64(n)
 		r.lastAccess = time.Now().Unix()
+		r.mu.Unlock()
 	} else {
 		log.TLogln("Torrent closed and readed")
 	}
 	return
 }
 
-// SetContext ties reads to ctx. anacrolix Read waits with context.Background(): a read
-// blocked on a piece no peer has yet only returns when the data arrives or the torrent
-// closes, and closing the reader does not wake it. Until then the reader stays registered
-// and keeps its piece priorities at the old position, e.g. after the player seeks and
-// drops the connection. With a context the read returns ctx.Err() as soon as it is done.
+// SetContext binds reads to the consumer's lifetime. Call it before starting I/O.
 func (r *Reader) SetContext(ctx context.Context) {
-	r.ctx = ctx
-}
-
-func (r *Reader) readBackend(p []byte) (int, error) {
-	if r.ctx != nil {
-		return r.Reader.ReadContext(r.ctx, p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.isClosed || r.inFlight != 0 {
+		return
 	}
-	return r.Reader.Read(p)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r.cancelRead()
+	r.ctx, r.cancelRead = context.WithCancel(ctx)
 }
 
 func (r *Reader) SetReadahead(length int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.isClosed {
+		return
+	}
 	if r.cache != nil && length > r.cache.capacity {
 		length = r.cache.capacity
 	}
@@ -142,21 +144,50 @@ func (r *Reader) SetReadahead(length int64) {
 }
 
 func (r *Reader) Offset() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.offset
 }
 
 func (r *Reader) Readahead() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.readahead
 }
 
 func (r *Reader) Close() {
-	// file reader close in gotorrent
-	// this struct close in cache
-	r.isClosed = true
-	if len(r.file.Torrent().Files()) > 0 {
-		r.Reader.Close()
+	r.mu.Lock()
+	if r.isClosed {
+		r.mu.Unlock()
+		return
 	}
-	go r.cache.getRemPieces()
+	r.isClosed = true
+	cancel := r.cancelRead
+	finish := r.inFlight == 0
+	r.mu.Unlock()
+
+	cancel()
+	if finish {
+		r.finishClose()
+	}
+}
+
+// Keep the reader registered until the last admitted operation has left the backend.
+func (r *Reader) finishClose() {
+	_ = r.Reader.Close()
+	c := r.cache
+	c.muReaders.Lock()
+	delete(c.readers, r)
+	c.muReaders.Unlock()
+	if !c.isClosed.Load() {
+		go c.clearPriority()
+	}
+}
+
+func (r *Reader) active() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.isUse && (!r.isClosed || r.inFlight > 0)
 }
 
 func (r *Reader) getPiecesRange() Range {
@@ -165,10 +196,12 @@ func (r *Reader) getPiecesRange() Range {
 }
 
 func (r *Reader) getReaderPiece() int {
-	return r.getPieceNum(r.offset)
+	return r.getPieceNum(r.Offset())
 }
 
 func (r *Reader) getReaderRAHPiece() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.getPieceNum(r.offset + r.readahead)
 }
 
@@ -183,8 +216,9 @@ func (r *Reader) getOffsetRange() (int64, int64) {
 		readers = 1
 	}
 
-	beginOffset := r.offset - (r.cache.capacity/readers)*(100-prc)/100
-	endOffset := r.offset + (r.cache.capacity/readers)*prc/100
+	offset := r.Offset()
+	beginOffset := offset - (r.cache.capacity/readers)*(100-prc)/100
+	endOffset := offset + (r.cache.capacity/readers)*prc/100
 
 	if beginOffset < 0 {
 		beginOffset = 0
@@ -197,7 +231,10 @@ func (r *Reader) getOffsetRange() (int64, int64) {
 }
 
 func (r *Reader) checkReader() {
-	if time.Now().Unix() > r.lastAccess+60 && r.cache.Readers() > 1 {
+	r.mu.Lock()
+	lastAccess := r.lastAccess
+	r.mu.Unlock()
+	if time.Now().Unix() > lastAccess+60 && r.cache.Readers() > 1 {
 		r.readerOff()
 	} else {
 		r.readerOn()
@@ -206,23 +243,33 @@ func (r *Reader) checkReader() {
 
 // beginIO claims the reader for one read or seek and resumes it if the sweep parked it.
 // Registering under mu is what keeps readerOff from parking it until endIO.
-func (r *Reader) beginIO() {
+func (r *Reader) beginIO() (context.Context, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.isClosed || r.cache.isClosed.Load() {
+		return nil, false
+	}
 	r.inFlight++
 	r.resume()
+	return r.ctx, true
 }
 
 func (r *Reader) endIO() {
 	r.mu.Lock()
 	r.inFlight--
+	finish := r.inFlight == 0 && r.isClosed
 	r.mu.Unlock()
+	if finish {
+		r.finishClose()
+	}
 }
 
 func (r *Reader) readerOn() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.resume()
+	if !r.isClosed && !r.cache.isClosed.Load() {
+		r.resume()
+	}
 }
 
 // resume must be called with mu held.
@@ -231,7 +278,7 @@ func (r *Reader) resume() {
 		if pos, err := r.Reader.Seek(0, io.SeekCurrent); err == nil && pos == 0 {
 			r.Reader.Seek(r.offset, io.SeekStart)
 		}
-		r.SetReadahead(r.readahead)
+		r.Reader.SetReadahead(r.readahead)
 		r.isUse = true
 	}
 }
@@ -241,11 +288,11 @@ func (r *Reader) readerOff() {
 	defer r.mu.Unlock()
 	// lastAccess is stamped only when a read returns, so a read blocked on the swarm makes a
 	// busy reader look idle; seeking the anacrolix reader under it moves that read.
-	if r.inFlight > 0 {
+	if r.isClosed || r.cache.isClosed.Load() || r.inFlight > 0 {
 		return
 	}
 	if r.isUse {
-		r.SetReadahead(0)
+		r.Reader.SetReadahead(0)
 		r.isUse = false
 		if r.offset > 0 {
 			r.Reader.Seek(0, io.SeekStart)

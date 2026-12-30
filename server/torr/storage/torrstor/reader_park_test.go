@@ -32,7 +32,7 @@ func (f *fakeTorrentReader) Seek(off int64, whence int) (int64, error) {
 func TestReaderOffDoesNotParkAReaderWithIOInFlight(t *testing.T) {
 	const at = 900 << 20
 	backend := &fakeTorrentReader{pos: at}
-	r := &Reader{Reader: backend, isUse: true, offset: at}
+	r := &Reader{Reader: backend, cache: NewCache(1<<20, nil), isUse: true, offset: at}
 
 	r.beginIO()
 	r.readerOff()
