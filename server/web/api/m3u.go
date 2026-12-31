@@ -52,12 +52,17 @@ func allPlayList(c *gin.Context) {
 		for _, tr := range torrs {
 			st := tr.Status()
 
-			if category == "uncategorized" {
-				if st.Category != "" {
+			if category != "" {
+				match := false
+				for _, cat := range strings.Fields(category) {
+					if st.Category == cat || (cat == "uncategorized" && st.Category == "") {
+						match = true
+						break
+					}
+				}
+				if !match {
 					continue
 				}
-			} else if category != "" && st.Category != category {
-				continue
 			}
 			if search != "" &&
 				!strings.Contains(strings.ToLower(st.Title), strings.ToLower(search)) {
