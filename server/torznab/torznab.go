@@ -1,13 +1,17 @@
 package torznab
 
 import (
+	"bufio"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"server/log"
 	"server/rutor/models"
@@ -70,6 +74,46 @@ func buildAPIURL(host string) (*url.URL, error) {
 	host = strings.TrimRight(host, "/")
 
 	return url.Parse(host + "/api")
+}
+
+// decodeXML decodes an XML response into v. The XML decoder skips text outside
+// of elements, so for a body with no XML at all it only reports EOF. Such a
+// response usually means a wrong host, so the error says what was received.
+func decodeXML(resp *http.Response, v any) error {
+	body := bufio.NewReader(resp.Body)
+	first, err := firstRune(body)
+	if errors.Is(err, io.EOF) {
+		return errors.New("empty response")
+	}
+	if err != nil {
+		return err
+	}
+	if first != '<' {
+		// Only the path: the query has the API key.
+		msg := fmt.Sprintf("response from %s is not XML (content type %q)", resp.Request.URL.Path, resp.Header.Get("Content-Type"))
+		if first == '{' {
+			msg += "; for Prowlarr, add the indexer ID to the host, like http://localhost:9696/1"
+		}
+		return errors.New(msg)
+	}
+	if err := xml.NewDecoder(body).Decode(v); err != nil {
+		return fmt.Errorf("invalid xml response: %v", err)
+	}
+	return nil
+}
+
+// firstRune returns the first character that is not a space or a byte order
+// mark, and leaves it unread.
+func firstRune(r *bufio.Reader) (rune, error) {
+	for {
+		c, _, err := r.ReadRune()
+		if err != nil {
+			return 0, err
+		}
+		if c != '\ufeff' && !unicode.IsSpace(c) {
+			return c, r.UnreadRune()
+		}
+	}
 }
 
 func Search(query string, index int) []*models.TorrentDetails {
@@ -151,7 +195,7 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 	}
 
 	var torznabResp TorznabResponse
-	if err := xml.NewDecoder(resp.Body).Decode(&torznabResp); err != nil {
+	if err := decodeXML(resp, &torznabResp); err != nil {
 		log.TLogln("Error decoding Torznab response:", err)
 		return nil
 	}
@@ -232,8 +276,8 @@ func Test(host, key string) error {
 		Description string `xml:"description,attr"`
 	}
 
-	if err := xml.NewDecoder(resp.Body).Decode(&probe); err != nil {
-		return fmt.Errorf("invalid xml response: %v", err)
+	if err := decodeXML(resp, &probe); err != nil {
+		return err
 	}
 
 	if probe.XMLName.Local == "error" {

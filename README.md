@@ -1,6 +1,6 @@
 # StorreServer
 
-StorreServer передаёт видео из BitTorrent по HTTP и сохраняет выбранные фильмы, серии или целые раздачи для просмотра с диска. Веб-интерфейс входит в сервер. Проект основан на TorrServer MatriX.152 и сохраняет его API для плееров и клиентских приложений.
+StorreServer передаёт видео из BitTorrent по HTTP и сохраняет выбранные фильмы, серии или целые раздачи для просмотра с диска. Веб-интерфейс входит в сервер. Проект основан на TorrServer MatriX.153 и сохраняет его API для плееров и клиентских приложений.
 
 [Релизы](https://github.com/Litvinovis/Storreserver/releases) · [Задачи и ошибки](https://github.com/Litvinovis/Storreserver/issues) · [GitHub Actions](.github/workflows/storreserver-release.yml)
 
@@ -203,4 +203,4 @@ CGO_ENABLED=0 go test -tags=nosqlite -ldflags=-checklinkname=0 ./torr/... ./web/
 
 ## Лицензия и авторы
 
-Storreserver распространяется по [GPL-3.0](LICENSE). Основа проекта — [YouROK/TorrServer](https://github.com/YouROK/TorrServer), режим полной офлайн-загрузки вырос из [PR #931](https://github.com/YouROK/TorrServer/pull/931). Авторы исходного проекта перечислены в [README TorrServer MatriX.152](https://github.com/YouROK/TorrServer/blob/MatriX.152/README.md#thanks-to-everyone-who-tested-and-helped).
+Storreserver распространяется по [GPL-3.0](LICENSE). Основа проекта — [YouROK/TorrServer](https://github.com/YouROK/TorrServer), режим полной офлайн-загрузки вырос из [PR #931](https://github.com/YouROK/TorrServer/pull/931). Авторы исходного проекта перечислены в [README TorrServer MatriX.153](https://github.com/YouROK/TorrServer/blob/MatriX.153/README.md#thanks-to-everyone-who-tested-and-helped).

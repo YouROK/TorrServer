@@ -20,7 +20,9 @@ func WAF() gin.HandlerFunc {
 		snap := GetSnapshot()
 
 		// Built-in + configured referer denylist is checked before the IP ACL.
-		if host, blocked := isBlockedReferer(c.GetHeader("Referer"), c.GetHeader("Origin"), snap.Referers); blocked {
+		// X-Lampa-Origin is set natively by the Android app (JS cannot override it),
+		// so it still identifies the page host when a plugin spoofs Referer/Origin.
+		if host, blocked := blockedByHeaders(c.Request.Header, snap.Referers); blocked {
 			log.WebLogln("Block referer:", host)
 			ban(c)
 			return
@@ -55,6 +57,13 @@ func WAF() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func blockedByHeaders(h http.Header, blocked []string) (string, bool) {
+	if host, ok := isBlockedReferer(h.Get("Referer"), h.Get("Origin"), blocked); ok {
+		return host, true
+	}
+	return isBlockedReferer(h.Get("X-Lampa-Origin"), "", blocked)
 }
 
 func ban(c *gin.Context) {

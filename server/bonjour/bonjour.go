@@ -128,9 +128,13 @@ func sanitizeInstance(name string) string {
 }
 
 func mdnsHostname() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		return "torrserver"
+	host := settings.Args.MDNSHostname
+	if host == "" {
+		var err error
+		host, err = os.Hostname()
+		if err != nil || host == "" {
+			return "torrserver"
+		}
 	}
 	host = stripLocalSuffix(host)
 	host = strings.Map(func(r rune) rune {
@@ -165,13 +169,38 @@ func advertiseAddrs() ([]net.Interface, []string) {
 	var out []net.Interface
 	var ips []string
 	seen := make(map[string]bool)
+	requested := make(map[string]bool, len(settings.Args.MDNSInterfaces))
+	for _, name := range settings.Args.MDNSInterfaces {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			requested[name] = true
+		}
+	}
+	if len(settings.Args.MDNSInterfaces) > 0 && len(requested) == 0 {
+		log.TLogln("Bonjour: --mdns-interface requires a non-empty interface name")
+		return nil, nil
+	}
+	found := make(map[string]bool, len(requested))
 
 	for _, i := range ifaces {
-		if !usableIface(i) {
+		explicit := len(requested) > 0
+		if explicit {
+			if !requested[i.Name] {
+				continue
+			}
+			found[i.Name] = true
+			if !usableSelectedIface(i) {
+				log.TLogln("Bonjour: selected interface is down, loopback, or lacks multicast:", i.Name)
+				continue
+			}
+		} else if !usableIface(i) {
 			continue
 		}
 		v4, v6 := addrsForIface(i)
 		if len(v4) == 0 && len(v6) == 0 {
+			if explicit {
+				log.TLogln("Bonjour: selected interface has no suitable addresses:", i.Name)
+			}
 			continue
 		}
 		out = append(out, i)
@@ -184,7 +213,16 @@ func advertiseAddrs() ([]net.Interface, []string) {
 			ips = append(ips, s)
 		}
 	}
+	for name := range requested {
+		if !found[name] {
+			log.TLogln("Bonjour: selected interface not found:", name)
+		}
+	}
 	return out, ips
+}
+
+func usableSelectedIface(i net.Interface) bool {
+	return i.Flags&net.FlagLoopback == 0 && i.Flags&net.FlagUp != 0 && i.Flags&net.FlagMulticast != 0
 }
 
 func usableIface(i net.Interface) bool {

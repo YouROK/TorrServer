@@ -214,6 +214,31 @@ func TestFindFileNamesakesNeedsTheWholeName(t *testing.T) {
 	}
 }
 
+func TestFindFileNamesakesOnlyTracks(t *testing.T) {
+	// The folder is named like the video, so the name is part of every path.
+	paths := []string{
+		"Movie.2020/Movie.2020.mkv",
+		"Movie.2020/Movie.2020.nfo",
+		"Movie.2020/Movie.2020.rus.MKA",
+		"Movie.2020/Sample/sample.mkv",
+		"Movie.2020/Subs/English.srt",
+		"Movie.2020/cover.jpg",
+	}
+	var files []*state.TorrentFileStat
+	for i, p := range paths {
+		files = append(files, &state.TorrentFileStat{Id: i + 1, Path: p})
+	}
+
+	var got []string
+	for _, f := range findFileNamesakes(files, files[0]) {
+		got = append(got, f.Path)
+	}
+	want := []string{"Movie.2020/Movie.2020.rus.MKA", "Movie.2020/Subs/English.srt"}
+	if !slices.Equal(got, want) {
+		t.Errorf("namesakes = %q, want %q", got, want)
+	}
+}
+
 func TestSendM3UETagFollowsBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	// gin buffers the status, so read it from the context writer.

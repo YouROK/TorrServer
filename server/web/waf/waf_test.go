@@ -399,3 +399,20 @@ func TestConcurrentUpdatesNeverMixConfigurations(t *testing.T) {
 		}
 	})
 }
+
+func TestBlockedByHeadersLampaOrigin(t *testing.T) {
+	blocked := []string{"lampa.click"}
+	cases := []struct {
+		name string
+		h    http.Header
+		want bool
+	}{
+		{"spoofed referer, blocked lampa origin", http.Header{"Referer": {"http://127.0.0.1/"}, "X-Lampa-Origin": {"http://lampa.click/"}}, true},
+		{"clean origin", http.Header{"X-Lampa-Origin": {"http://lampa.mx/"}}, false},
+	}
+	for _, tc := range cases {
+		if _, got := blockedByHeaders(tc.h, blocked); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}

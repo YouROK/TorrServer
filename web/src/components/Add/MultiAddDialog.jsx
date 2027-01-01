@@ -74,7 +74,7 @@ function FileRow({ file, fileState, index, onUpdate, onRemove, existingTorrents 
       <MultiFilePoster>
         <span className='file-index'>{index + 1}</span>
         {fileState.isPosterOk ? (
-          <img src={fileState.poster} alt='poster' />
+          <img referrerPolicy='no-referrer' src={fileState.poster} alt='poster' />
         ) : (
           <NoImageIcon style={{ opacity: 0.3, width: 40, height: 40 }} />
         )}

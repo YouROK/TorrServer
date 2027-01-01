@@ -238,6 +238,10 @@ func findFileNamesakes(files []*state.TorrentFileStat, file *state.TorrentFileSt
 	name := filepath.Base(strings.TrimSuffix(file.Path, filepath.Ext(file.Path)))
 	var namesakes []*state.TorrentFileStat
 	for _, f := range files {
+		// the folder is often named like the video, and then every file in it carries the name
+		if !utils.IsExternalTrack(f.Path) {
+			continue
+		}
 		if containsName(f.Path, name) { // external tracks always include name of videofile
 			if f != file { // exclude itself
 				namesakes = append(namesakes, f)
