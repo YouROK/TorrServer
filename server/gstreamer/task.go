@@ -22,14 +22,25 @@ type pipelineRunner interface {
 }
 
 type Task struct {
-	ID        string
-	Hash      string // torrent hash; ID is "<hash>" or "<hash>.<sid>"
-	FileID    string
-	Audio     int
-	SourceURL string
-	Probe     ProbeInfo
-	Cue       *CueTimeline
-	Config    Config
+	profileVariant *HLSVariantInfo
+	invalidInit    atomic.Bool
+	freezing       atomic.Bool
+	window         *profileWindow
+	profileActive  atomic.Bool
+	pendingMasters int  // guarded by Service.mu
+	masterServed   bool // guarded by Service.mu
+	profileRequest ProfileRequest
+	profileConfig  Config
+	Output         *OutputProfile
+	profileVideo   string
+	ID             string
+	Hash           string // torrent hash; ID is "<hash>" or "<hash>.<sid>"
+	FileID         string
+	Audio          int
+	SourceURL      string
+	Probe          ProbeInfo
+	Cue            *CueTimeline
+	Config         Config
 
 	LastSentSegment int
 
@@ -94,12 +105,12 @@ func (t *Task) WithInitMP4(consume func([]byte) error) error {
 	}
 
 	t.initMu.RLock()
-	defer t.initMu.RUnlock()
-
-	if len(t.initMP4) == 0 {
+	data := t.initMP4
+	t.initMu.RUnlock()
+	if len(data) == 0 {
 		return ErrSegmentNotReady
 	}
-	return consume(t.initMP4)
+	return consume(data)
 }
 
 func (t *Task) hasInitMP4() bool {
@@ -143,7 +154,18 @@ func (t *Task) startIndexForSeconds(seconds int) int {
 func (t *Task) setInitMP4(data []byte) {
 	variant := readMP4InitInfo(data)
 	if variant != nil {
-		if video := t.Probe.Video(); video != nil {
+		if q := t.Output; q != nil {
+			if variant.Width <= 0 {
+				variant.Width = q.Width
+			}
+			if variant.Height <= 0 {
+				variant.Height = q.Height
+			}
+			if variant.FrameRate <= 0 {
+				variant.FrameRate = q.frameRate()
+			}
+			variant.VideoRange = "SDR"
+		} else if video := t.Probe.Video(); video != nil {
 			if variant.Width <= 0 {
 				variant.Width = video.Width
 			}
@@ -163,6 +185,23 @@ func (t *Task) setInitMP4(data []byte) {
 	}
 
 	t.initMu.Lock()
+	if t.Output != nil {
+		expected := t.profileVariant
+		if expected == nil {
+			expected = t.variant
+		}
+		if variant == nil || variant.Width != t.Output.Width || variant.Height != t.Output.Height || expected != nil && *expected != *variant {
+			t.invalidInit.Store(true)
+			t.initMu.Unlock()
+			return
+		}
+		t.profileVariant = variant
+		if len(t.initMP4) != 0 {
+			t.initMu.Unlock()
+			return
+		}
+		data = append([]byte(nil), data...)
+	}
 	t.initMP4 = data
 	t.variant = variant
 	t.initMu.Unlock()
@@ -194,6 +233,9 @@ func (t *Task) EnsureInit(ctx context.Context, audio int, startIndex int) error 
 	if err := t.validateSegmentIndex(startIndex); err != nil {
 		return err
 	}
+	if t.invalidInit.Load() {
+		return ErrPipelineUnavailable
+	}
 	if t.hasInitMP4() && (startIndex == 0 || t.LastSentSegment != -1) {
 		return nil
 	}
@@ -202,6 +244,9 @@ func (t *Task) EnsureInit(ctx context.Context, audio int, startIndex int) error 
 	}
 
 	err := t.runner.EnsureInit(ctx, audio, startIndex)
+	if t.invalidInit.Load() {
+		return ErrPipelineUnavailable
+	}
 	if err == nil && startIndex > 0 && t.LastSentSegment == -1 {
 		t.LastSentSegment = startIndex - 1
 	}
@@ -213,9 +258,15 @@ func (t *Task) WithSegment(ctx context.Context, index int, audio int, consume fu
 		return errors.New("nil segment consumer")
 	}
 
+	if t.window != nil {
+		seg, err := t.window.get(ctx, index)
+		if err != nil {
+			return err
+		}
+		return consume(seg)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
 	seg, err := t.segmentLocked(ctx, index, audio)
 	if err != nil {
 		return err
@@ -338,9 +389,7 @@ func (t *Task) FreezeIfInactive(cutoff time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.activeMu.Lock()
-	defer t.activeMu.Unlock()
-	if !t.lastActive.Before(cutoff) {
+	if !t.LastActive().Before(cutoff) {
 		return false
 	}
 
@@ -348,12 +397,22 @@ func (t *Task) FreezeIfInactive(cutoff time.Time) bool {
 }
 
 func (t *Task) freezeLocked() bool {
-	if t.disposed.Load() || t.runner == nil || t.runner.IsFrozen() {
+	if t.disposed.Load() || t.runner == nil {
 		return false
 	}
 
-	t.runner.Frozen()
+	if t.window != nil {
+		t.window.clear()
+	}
+	if t.runner.IsFrozen() {
+		if t.window == nil {
+			return false
+		}
+	} else {
+		t.runner.Frozen()
+	}
 	t.clearInitMP4()
+	t.profileActive.Store(false)
 	return true
 }
 
@@ -364,11 +423,15 @@ func (t *Task) Dispose() {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.window != nil {
+		t.window.clear()
+	}
 	if t.runner != nil {
 		t.runner.Dispose()
 		t.runner = nil
 	}
 	t.clearInitMP4()
+	t.profileActive.Store(false)
 }
 
 func (t *Task) IsDisposed() bool {

@@ -183,6 +183,187 @@ func TestMasterEnsuresInitBeforeWritingCodecMetadata(t *testing.T) {
 	}
 }
 
+func TestDuplicateProfileMasterErrorPreservesSession(t *testing.T) {
+	for _, item := range []struct {
+		name    string
+		seconds int
+		want    int
+	}{
+		{name: "at end of file", seconds: 60, want: http.StatusBadGateway},
+		{name: "canceled duplicate", seconds: 4, want: http.StatusRequestTimeout},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			s := newProfileTestService(t)
+			task := newTrackedProfileTask(s, "viewer")
+			task.initMP4 = []byte{1}
+			task.runner = &fakePipelineRunner{ensureInit: func(ctx context.Context, _, _ int) error {
+				return ctx.Err()
+			}}
+			if _, err := s.registerProfileTask(task, 0); err != nil {
+				t.Fatal(err)
+			}
+			if w := serveTestProfileMaster(s, task, context.Background()); w.Code != http.StatusOK {
+				t.Fatalf("initial master returned %d", w.Code)
+			}
+			retry := newTrackedProfileTask(s, "viewer")
+			retry.ID = testHash + "..retry"
+			if selected, err := s.registerProfileTask(retry, 0); err != nil || selected != task {
+				t.Fatalf("duplicate did not reuse the task: %v", err)
+			}
+			ctx := context.Background()
+			if item.want == http.StatusRequestTimeout {
+				canceledCtx, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceledCtx
+			}
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+			s.serveMaster(c, task, task.Audio, item.seconds)
+			if w.Code != item.want {
+				t.Errorf("duplicate master returned %d, want %d", w.Code, item.want)
+			}
+			if s.Get(task.ID) != task || !task.hasInitMP4() || task.IsDisposed() {
+				t.Fatal("duplicate master failure removed the working session")
+			}
+		})
+	}
+}
+
+func serveTestProfileMaster(s *Service, task *Task, ctx context.Context) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	s.serveMaster(c, task, task.Audio, 0)
+	return w
+}
+
+func TestFirstProfileMasterFailureReleasesSlot(t *testing.T) {
+	s := newProfileTestService(t)
+	first := newTrackedProfileTask(s, "first")
+	first.runner = &fakePipelineRunner{ensureInit: func(context.Context, int, int) error {
+		return ErrPipelineUnavailable
+	}}
+	if _, err := s.registerProfileTask(first, 0); err != nil {
+		t.Fatal(err)
+	}
+	if w := serveTestProfileMaster(s, first, context.Background()); w.Code != http.StatusBadGateway {
+		t.Fatalf("first master returned %d, want 502", w.Code)
+	}
+	if s.Get(first.ID) != nil || !first.IsDisposed() {
+		t.Error("failed first master kept a slot without returning a task ID")
+	}
+	next := newTrackedProfileTask(s, "next")
+	next.initMP4 = []byte{1}
+	if _, err := s.registerProfileTask(next, 0); err != nil {
+		t.Fatalf("next master could not reserve a slot: %v", err)
+	}
+	if w := serveTestProfileMaster(s, next, context.Background()); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), next.ID+"/video.m3u8") {
+		t.Fatalf("next master returned %d, body=%q", w.Code, w.Body.String())
+	}
+}
+
+func TestFailedFirstMasterPreservesAnOverlappingOpen(t *testing.T) {
+	s := newProfileTestService(t)
+	task := newTrackedProfileTask(s, "viewer")
+	task.runner = &fakePipelineRunner{ensureInit: func(ctx context.Context, _, _ int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		task.initMu.Lock()
+		task.initMP4 = []byte{1}
+		task.initMu.Unlock()
+		return nil
+	}}
+	if _, err := s.registerProfileTask(task, 0); err != nil {
+		t.Fatal(err)
+	}
+	retry := newTrackedProfileTask(s, "viewer")
+	retry.ID = testHash + "..retry"
+	selected, err := s.registerProfileTask(retry, 0)
+	if err != nil || selected != task {
+		t.Fatalf("overlapping open did not reuse the task: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if w := serveTestProfileMaster(s, task, ctx); w.Code != http.StatusRequestTimeout {
+		t.Fatalf("canceled first master returned %d, want 408", w.Code)
+	}
+	if s.Get(task.ID) != task {
+		t.Fatal("canceled first master removed a task with another pending master")
+	}
+	if w := serveTestProfileMaster(s, selected, context.Background()); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), task.ID+"/video.m3u8") {
+		t.Fatalf("overlapping request returned %d, body=%q", w.Code, w.Body.String())
+	}
+}
+
+func TestProfileReadyInitStillReturnsDeadline(t *testing.T) {
+	s := newProfileTestService(t)
+	task := newTrackedProfileTask(s, "viewer")
+	task.initMP4 = []byte{1}
+	if _, err := s.registerProfileTask(task, 0); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	s.SetupRoute(router)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Millisecond))
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/gst/"+task.ID+"/init.mp4", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusGatewayTimeout {
+		t.Fatalf("ready init after deadline: HTTP %d, want 504", w.Code)
+	}
+	if s.Get(task.ID) != task {
+		t.Fatal("deadline removed an existing session")
+	}
+}
+
+func TestProfileChildInitErrorsHaveHTTPStatus(t *testing.T) {
+	for _, path := range []string{"/init.mp4", "/seg/0.m4s"} {
+		for _, invalid := range []bool{false, true} {
+			name := path
+			if invalid {
+				name += " invalid init"
+			} else {
+				name += " deadline"
+			}
+			t.Run(name, func(t *testing.T) {
+				s := newProfileTestService(t)
+				task := newTrackedProfileTask(s, "viewer")
+				task.runner = &fakePipelineRunner{ensureInit: func(ctx context.Context, _, _ int) error {
+					task.invalidInit.Store(invalid)
+					return ctx.Err()
+				}}
+				if _, err := s.registerProfileTask(task, 0); err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				want := http.StatusBadGateway
+				if !invalid {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Millisecond))
+					defer cancel()
+					want = http.StatusGatewayTimeout
+				}
+				router := gin.New()
+				s.SetupRoute(router)
+				w := httptest.NewRecorder()
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/gst/"+task.ID+path, nil)
+				router.ServeHTTP(w, req)
+				if w.Code != want {
+					t.Errorf("HTTP %d, want %d", w.Code, want)
+				}
+				if (s.Get(task.ID) == nil) != invalid {
+					t.Errorf("session removal does not match invalidInit=%t", invalid)
+				}
+			})
+		}
+	}
+}
+
 func TestHLSBandwidthDoesNotOverflowForLargeFile(t *testing.T) {
 	task := &Task{
 		Config: Config{}.normalized(),

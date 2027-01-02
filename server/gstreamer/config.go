@@ -17,10 +17,12 @@ const gstreamerSettingsKey = "gstreamer"
 const minGSTVersion = 1.22
 
 type Config struct {
-	GSTVersion float64 `json:"GSTVersion"`
-	GSTPath    string  `json:"GSTPath"`
-	Source     string  `json:"Source"`
-	MaxTasks   int     `json:"MaxTasks"`
+	QualityProfiles bool    `json:"QualityProfiles"`
+	MaxProfileTasks int     `json:"MaxProfileTasks"`
+	GSTVersion      float64 `json:"GSTVersion"`
+	GSTPath         string  `json:"GSTPath"`
+	Source          string  `json:"Source"`
+	MaxTasks        int     `json:"MaxTasks"`
 
 	InactiveMinutes int `json:"InactiveMinutes"`
 
@@ -83,6 +85,9 @@ func (c Config) normalized() Config {
 	if c.AACSamplerate < 0 {
 		c.AACSamplerate = 0
 	}
+	if c.MaxProfileTasks <= 0 {
+		c.MaxProfileTasks = 1
+	}
 	if c.MaxTasks < 0 {
 		c.MaxTasks = 0
 	}
@@ -110,10 +115,12 @@ func (c Config) inactiveDuration() time.Duration {
 }
 
 type storedConfig struct {
-	GSTVersion *float64
-	GSTPath    *string
-	Source     *string
-	MaxTasks   *int
+	QualityProfiles *bool
+	MaxProfileTasks *int
+	GSTVersion      *float64
+	GSTPath         *string
+	Source          *string
+	MaxTasks        *int
 
 	InactiveMinutes *int
 
@@ -171,6 +178,12 @@ func applySettingsConfig(conf Config) Config {
 	}
 	if stored.Source != nil {
 		conf.Source = *stored.Source
+	}
+	if stored.QualityProfiles != nil {
+		conf.QualityProfiles = *stored.QualityProfiles
+	}
+	if stored.MaxProfileTasks != nil {
+		conf.MaxProfileTasks = *stored.MaxProfileTasks
 	}
 	if stored.MaxTasks != nil {
 		conf.MaxTasks = *stored.MaxTasks

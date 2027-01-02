@@ -23,6 +23,14 @@ import (
 // Add atomic counter for concurrent streams
 var activeStreams int32
 
+func isProfileProbe(r *http.Request) bool {
+	if r.URL.Query().Get("profile_probe") != "1" || sets.InternalPort == "" {
+		return false
+	}
+	addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ok && addr.IP.IsLoopback() && fmt.Sprint(addr.Port) == sets.InternalPort
+}
+
 // type contextResponseWriter struct {
 // 	http.ResponseWriter
 // 	ctx context.Context
@@ -126,7 +134,7 @@ func (t *Torrent) Stream(fileID int, req *http.Request, resp http.ResponseWriter
 			break
 		}
 	}
-	if !viewed {
+	if !viewed && !isProfileProbe(req) {
 		sets.SetViewed(&sets.Viewed{
 			Hash:      t.Hash().HexString(),
 			FileIndex: fileID,

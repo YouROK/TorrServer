@@ -46,13 +46,12 @@ func TestLoadGStreamerRuntimeIfAvailable(t *testing.T) {
 
 func TestParseLaunchRejectsPartialPipeline(t *testing.T) {
 	message := append([]byte("partial pipeline parse error"), 0)
-	gerror := make([]byte, 16)
-	*(*uintptr)(unsafe.Pointer(&gerror[8])) = uintptr(unsafe.Pointer(&message[0]))
+	gerror := glibError{message: unsafe.Pointer(&message[0])}
 
 	var unrefed uintptr
 	api := &gstAPI{
 		gstParseLaunch: func(_ string, errOut unsafe.Pointer) uintptr {
-			*(*uintptr)(errOut) = uintptr(unsafe.Pointer(&gerror[0]))
+			*(*unsafe.Pointer)(errOut) = unsafe.Pointer(&gerror)
 			return 123
 		},
 		gstObjectUnref: func(value uintptr) {

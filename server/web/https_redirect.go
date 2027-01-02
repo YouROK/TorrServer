@@ -20,7 +20,8 @@ var mediaPathPrefixes = []string{"/stream/", "/play/", "/playlist/", "/playlista
 func forceHTTPSHandler(h http.Handler, httpMedia bool) http.Handler {
 	redirect := httpsRedirectHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if httpMedia && isMediaPath(r.URL.Path) {
+		profile := strings.HasPrefix(r.URL.Path, "/gst/") && (r.URL.Query().Has("profile") || strings.Contains(r.URL.Path, ".."))
+		if httpMedia && isMediaPath(r.URL.Path) && !(profile && settings.HttpAuth) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -35,7 +36,7 @@ func isMediaPath(p string) bool {
 	// GStreamer HLS: /gst/<hash>/master.m3u8, video.m3u8, init.mp4, seg/, subs/, heartbeat.
 	// Control endpoints (/gst/settings, /gst/remove, /gst/echo) have no second segment.
 	if rest, ok := strings.CutPrefix(p, "/gst/"); ok {
-		return strings.IndexByte(rest, '/') > 0
+		return strings.IndexByte(rest, '/') > 0 && !strings.HasSuffix(rest, "/profiles")
 	}
 	for _, prefix := range mediaPathPrefixes {
 		if strings.HasPrefix(p, prefix) {

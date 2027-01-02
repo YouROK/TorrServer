@@ -11,9 +11,10 @@ import (
 )
 
 type gstreamerSettingsResponse struct {
-	BuiltIn  bool             `json:"built_in"`
-	Config   gstreamer.Config `json:"config"`
-	Defaults gstreamer.Config `json:"defaults"`
+	ProfilesEnabled bool             `json:"profiles_enabled"`
+	BuiltIn         bool             `json:"built_in"`
+	Config          gstreamer.Config `json:"config"`
+	Defaults        gstreamer.Config `json:"defaults"`
 }
 
 type gstreamerSettingsRequest struct {
@@ -22,10 +23,12 @@ type gstreamerSettingsRequest struct {
 }
 
 func GetGStreamerSettings(c *gin.Context) {
+	conf := gstreamer.CurrentConfig()
 	c.JSON(http.StatusOK, gstreamerSettingsResponse{
-		BuiltIn:  true,
-		Config:   gstreamer.CurrentConfig(),
-		Defaults: gstreamer.PlatformDefaults(),
+		ProfilesEnabled: conf.QualityProfiles,
+		BuiltIn:         true,
+		Config:          conf,
+		Defaults:        gstreamer.PlatformDefaults(),
 	})
 }
 

@@ -790,7 +790,7 @@ Each Torznab indexer needs:
 
 ## GStreamer
 
-GStreamer adds HLS output for Matroska/WebM torrents and, when enabled, AVI files. Compatible video and AAC audio can be remuxed without quality loss; unsupported streams can be transcoded to H.264/AAC.
+GStreamer adds HLS output for Matroska/WebM, ISO MP4 with H.264 or HEVC, and optionally AVI. Compatible video and AAC audio can be remuxed without quality loss; unsupported streams can be transcoded to H.264/AAC.
 
 ### The `-gst` binary
 
@@ -1020,7 +1020,59 @@ On Windows, platform defaults use `GSTVersion: 1.28` and `GSTPath: "C:\\Program 
 | `X264Ultrafast` | Use the x264 `ultrafast` preset instead of `veryfast`, reducing CPU load at the cost of compression efficiency. |
 | `VideoBitrate` | Target H.264 video bitrate in kbps when video transcoding is active. |
 
-With all `Transcode*` options disabled, H.264, H.265/HEVC, AV1, and VP9 video is copied. AAC audio is also copied; other audio codecs are decoded and encoded to AAC.
+For links without a selected profile and with all `Transcode*` options disabled, H.264, H.265/HEVC, AV1, and VP9 video is copied. AAC audio is also copied; other audio codecs are decoded and encoded to AAC.
+
+### Video quality profiles
+
+With a gst build, enable `QualityProfiles` to offer selected transcodes as
+individual HLS streams. The default is off. Looking up the available profiles
+and audio tracks may read torrent pieces.
+
+The server fits the complete picture within the selected bounds without
+upscaling. Rates over 30 fps are reduced to 30 fps. Audio, when present, is
+encoded as stereo AAC at 48 kHz and 160 kbit/s. Output uses two-second
+fragmented MP4 segments. The last segment can be shorter.
+
+| Profile ID | Bounding box | Codec | Target video kbit/s |
+| --- | --- | --- | ---: |
+| hevc-5k30-v1 | 5120 × 2880 | HEVC Main | 8500 |
+| hevc-4k30-v1 | 3840 × 2160 | HEVC Main | 8000 |
+| avc-1440-v1 | 2560 × 1440 | H.264 | 6000 |
+| avc-1080-v1 | 1920 × 1080 | H.264 | 4000 |
+| avc-720-v1 | 1280 × 720 | H.264 | 2500 |
+| avc-480-v1 | 854 × 480 | H.264 | 1000 |
+
+The initial implementation targets SDR H.264 and HEVC sources. The VA path
+requires working hardware decoding, vapostproc and the corresponding VA
+encoder. Software H.264 uses x264enc. Availability depends on the source and
+runtime. An advertised codec alone does not guarantee real-time performance.
+The server must still receive the original bitrate from peers.
+
+- `QualityProfiles` enables the feature. `MaxProfileTasks` limits active
+  profile sessions (default 1), in addition to the existing server limit.
+- `GET /gst/:hash/profiles?index=1` lists available profiles and audio indices.
+  `audio` contains numeric indices. Each entry in `audio_tracks` has the same
+  `index` and optional `language` and `title` from the media probe.
+  Check `profiles_enabled` in the settings response before using this route.
+- Copy `/gst/:hash/master.m3u8?index=1&audio=0&profile=hevc-5k30-v1`
+  with the external media origin. Each opening gets its own session. An
+  explicit `sid` can be reused for the same file, profile, audio and user.
+- If HTTP authentication is enabled, use HTTPS and a player that supplies
+  credentials on each request. Never put credentials in a copied URL.
+- A busy server responds with 503 and Retry-After. Incompatible profiles
+  return 422. After an idle period the encoder releases its slot. Reopen
+  the original master link if the session has expired.
+
+For a reproducible playback check, generate a synthetic MP4 with
+`sh server/gstreamer/testdata/generate-profile-sample.sh` (Linux with
+VA-API 8K Main 10 encoding, GStreamer and AAC). Seed it privately in an
+isolated network and add it as the only file in a disposable gst server
+on loopback port 8090 with profiles and hardware acceleration enabled and
+`MaxProfileTasks` set to 1.
+Run `node server/gstreamer/testdata/check-profiles.cjs` from the same network
+namespace with Node 22+, ffmpeg and ffprobe. This checks session reuse and the
+slot limit, decodes six renditions and removes each test session. Do not point
+it at a personal library.
 
 ### API
 

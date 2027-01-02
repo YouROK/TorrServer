@@ -1,9 +1,10 @@
 package api
 
 type gstreamerSettingsDocResponse struct {
-	BuiltIn  bool        `json:"built_in"`
-	Config   interface{} `json:"config,omitempty"`
-	Defaults interface{} `json:"defaults,omitempty"`
+	ProfilesEnabled bool        `json:"profiles_enabled,omitempty"`
+	BuiltIn         bool        `json:"built_in"`
+	Config          interface{} `json:"config,omitempty"`
+	Defaults        interface{} `json:"defaults,omitempty"`
 }
 
 type gstreamerSettingsDocRequest struct {
@@ -123,7 +124,20 @@ func GetGStreamerHeartbeatDoc() {}
 // @Router /gst/{hash}/probe [get]
 func ProbeGStreamerSourceDoc() {}
 
+// GetOutputProfilesDoc godoc
+// @Summary List available output profiles for a video file
+// @Security BasicAuth
+// @Tags GStreamer
+// @Produce json
+// @Param hash path string true "Torrent hash"
+// @Param index query int true "File index"
+// @Success 200 {object} map[string]any "profiles, audio, audio_tracks and auth_required"
+// @Router /gst/{hash}/profiles [get]
+func GetOutputProfilesDoc() {}
+
 // GetGStreamerMasterPlaylistDoc godoc
+// @Param profile query string false "Server-provided rendition ID"
+// @Param sid query string false "Optional viewer session"
 // @Summary HLS master playlist
 // @Description Requires a `-gst` build. Returns an HLS VOD master playlist for transcoded playback.
 // @Tags GStreamer

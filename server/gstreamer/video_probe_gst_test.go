@@ -47,7 +47,7 @@ func TestVideoProbePublicABILayout(t *testing.T) {
 
 func TestVideoStartProbeUsesFirstAcceptableBufferTimestamp(t *testing.T) {
 	buffer := &gstBufferABI{pts: uint64(95_000_000_000), dts: gstClockTimeNone}
-	info, keepInfo := testPadProbeInfo(gstPadProbeTypeBuffer, uintptr(unsafe.Pointer(buffer)))
+	info, keepInfo := testPadProbeInfo(gstPadProbeTypeBuffer, unsafe.Pointer(buffer))
 	state := &videoStartProbeState{
 		requestedNS:   100_000_000_000,
 		maxBackDiffNS: 6_000_000_000,
@@ -91,7 +91,7 @@ func TestVideoStartProbeRejectsTimestampTooFarBehind(t *testing.T) {
 
 func TestVideoSegmentClipProbeDropsPreSeekBuffer(t *testing.T) {
 	buffer := &gstBufferABI{pts: uint64(91_000_000_000), dts: gstClockTimeNone}
-	info, keepInfo := testPadProbeInfo(gstPadProbeTypeBuffer, uintptr(unsafe.Pointer(buffer)))
+	info, keepInfo := testPadProbeInfo(gstPadProbeTypeBuffer, unsafe.Pointer(buffer))
 	state := &videoSegmentClipProbeState{requestedStart: 92_000_000_000}
 	state.segmentStart.Store(92_000_000_000)
 	registration := &gstPadProbeRegistration{api: &gstAPI{}, state: state}
@@ -119,10 +119,10 @@ func TestVideoSegmentClipProbeUsesDownstreamTimeSegment(t *testing.T) {
 		time:   92_759_000_000,
 	}
 	event := &gstEventABI{eventType: gstEventSegment}
-	info, keepInfo := testPadProbeInfo(gstPadProbeTypeEventDownstream, uintptr(unsafe.Pointer(event)))
+	info, keepInfo := testPadProbeInfo(gstPadProbeTypeEventDownstream, unsafe.Pointer(event))
 	api := &gstAPI{
 		gstEventParseSegment: func(_ uintptr, output unsafe.Pointer) {
-			*(*uintptr)(output) = uintptr(unsafe.Pointer(segment))
+			*(*unsafe.Pointer)(output) = unsafe.Pointer(segment)
 		},
 	}
 	state := &videoSegmentClipProbeState{requestedStart: gstClockTimeNone}
@@ -222,13 +222,13 @@ func TestVideoStartProbeNativeCallback(t *testing.T) {
 	}
 }
 
-func testPadProbeInfo(probeType uint32, data uintptr) (uintptr, any) {
+func testPadProbeInfo(probeType uint32, data unsafe.Pointer) (unsafe.Pointer, any) {
 	if runtime.GOOS == "windows" {
 		info := &gstPadProbeInfoWindowsABI{probeType: probeType, data: data}
-		return uintptr(unsafe.Pointer(info)), info
+		return unsafe.Pointer(info), info
 	}
 	info := &gstPadProbeInfoUnixABI{probeType: probeType, data: data}
-	return uintptr(unsafe.Pointer(info)), info
+	return unsafe.Pointer(info), info
 }
 
 func TestHEVCHDRCapsProbeRetainsInitialMetadata(t *testing.T) {
@@ -273,15 +273,15 @@ func TestHEVCHDRCapsProbeRetainsInitialMetadata(t *testing.T) {
 			downstream := gstPipelineElementPad(api, pipeline, "out", "sink")
 			var expected uintptr
 			var received int
-			callback := purego.NewCallback(func(_ purego.CDecl, _ uintptr, info uintptr, _ uintptr) uintptr {
+			callback := purego.NewCallback(func(_ purego.CDecl, _ uintptr, info unsafe.Pointer, _ uintptr) uintptr {
 				event := gstProbeInfoData(info)
 				if gstEventType(event) == gstEventCaps {
 					var caps uintptr
-					api.gstEventParseCaps(event, unsafe.Pointer(&caps))
+					api.gstEventParseCaps(uintptr(event), unsafe.Pointer(&caps))
 					if capsEqual(caps, expected) == 0 {
 						t.Error("downstream caps differ from expected typed fields")
 					}
-					if eventSeqnum(event) != 1234 {
+					if eventSeqnum(uintptr(event)) != 1234 {
 						t.Error("CAPS event sequence number changed")
 					}
 					received++
@@ -297,7 +297,7 @@ func TestHEVCHDRCapsProbeRetainsInitialMetadata(t *testing.T) {
 			for i, fields := range []string{initial, initial, ",mastering-display-info=(string)arbitrary-display", ",content-light-level=(string)731:219", ",mastering-display-info=(string)different,content-light-level=(string)991:83", ""} {
 				if i == 3 {
 					flush := &gstEventABI{eventType: gstEventFlushStart}
-					info, keep := testPadProbeInfo(gstPadProbeTypeEventDownstream, uintptr(unsafe.Pointer(flush)))
+					info, keep := testPadProbeInfo(gstPadProbeTypeEventDownstream, unsafe.Pointer(flush))
 					if hevcHDRCapsPadProbe(purego.CDecl{}, 0, info, registration.token) != gstPadProbeOK {
 						t.Error("flush rejected")
 					}
@@ -325,7 +325,7 @@ func TestHEVCHDRCapsProbeRetainsInitialMetadata(t *testing.T) {
 					t.Error("CAPS event did not reach downstream probe")
 				}
 				var original uintptr
-				api.gstEventParseCaps(event, unsafe.Pointer(&original))
+				api.gstEventParseCaps(uintptr(event), unsafe.Pointer(&original))
 				unchanged := capsFromString(current + fields)
 				if capsEqual(original, unchanged) == 0 {
 					t.Error("original event was mutated")
@@ -338,10 +338,10 @@ func TestHEVCHDRCapsProbeRetainsInitialMetadata(t *testing.T) {
 			buffer := &gstBufferABI{pts: 17, dts: 13}
 			for _, item := range []struct {
 				kind uint32
-				data uintptr
+				data unsafe.Pointer
 			}{
-				{gstPadProbeTypeEventDownstream, uintptr(unsafe.Pointer(flush))},
-				{gstPadProbeTypeBuffer, uintptr(unsafe.Pointer(buffer))},
+				{gstPadProbeTypeEventDownstream, unsafe.Pointer(flush)},
+				{gstPadProbeTypeBuffer, unsafe.Pointer(buffer)},
 			} {
 				info, keep := testPadProbeInfo(item.kind, item.data)
 				if hevcHDRCapsPadProbe(purego.CDecl{}, 0, info, registration.token) != gstPadProbeOK || gstProbeInfoData(info) != item.data {
@@ -389,7 +389,7 @@ func TestHEVCHDRCapsProbeRemovalWaitsForCallback(t *testing.T) {
 	registration.id.Store(2)
 	videoProbeStates.Store(registration.token, state)
 	event := &gstEventABI{eventType: gstEventCaps}
-	info, keep := testPadProbeInfo(gstPadProbeTypeEventDownstream, uintptr(unsafe.Pointer(event)))
+	info, keep := testPadProbeInfo(gstPadProbeTypeEventDownstream, unsafe.Pointer(event))
 	go func() {
 		defer close(callbackDone)
 		hevcHDRCapsPadProbe(purego.CDecl{}, 0, info, registration.token)

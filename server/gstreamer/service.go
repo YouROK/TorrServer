@@ -21,7 +21,7 @@ import (
 
 var (
 	ErrBadSource               = errors.New("bad gstreamer source")
-	ErrUnsupportedContainer    = errors.New("unsupported container; only Matroska/WebM is supported")
+	ErrUnsupportedContainer    = errors.New("unsupported container")
 	ErrUnsupportedVideo        = errors.New("unsupported video codec")
 	ErrUnsupportedHDRTransfer  = errors.New("HDR tone mapping requires a PQ or HLG base layer")
 	ErrProbeUnavailable        = errors.New("gst-discoverer returned no stream info")
@@ -37,10 +37,12 @@ var (
 )
 
 type Service struct {
-	conf Config
+	profileProbe chan struct{}
+	conf         Config
 
-	mu    sync.RWMutex
-	tasks map[string]*Task
+	mu               sync.RWMutex
+	tasks            map[string]*Task
+	drainingProfiles map[*Task]struct{}
 
 	probeMu    sync.Mutex
 	probeCache map[string]probeCacheEntry
@@ -83,10 +85,11 @@ func NewService(conf Config) *Service {
 	conf = conf.normalized()
 
 	service := &Service{
-		conf:        conf,
-		tasks:       make(map[string]*Task),
-		probeCache:  make(map[string]probeCacheEntry),
-		stopCleanup: make(chan struct{}),
+		profileProbe: make(chan struct{}, 1),
+		conf:         conf,
+		tasks:        make(map[string]*Task),
+		probeCache:   make(map[string]probeCacheEntry),
+		stopCleanup:  make(chan struct{}),
 	}
 	go service.cleanupLoop()
 	return service
@@ -188,9 +191,11 @@ func (s *Service) getOrAdd(hash string, id string, fileID string, audio int) (*T
 		return nil, err
 	}
 	task.Hash = hash
+	return s.registerLegacyTask(task)
+}
 
-	var replaced *Task
-	var evicted []*Task
+func (s *Service) registerLegacyTask(task *Task) (*Task, error) {
+	id := task.ID
 
 	s.mu.Lock()
 	if s.disposed.Load() {
@@ -199,10 +204,7 @@ func (s *Service) getOrAdd(hash string, id string, fileID string, audio int) (*T
 		return nil, ErrServiceClosed
 	}
 	existing := s.tasks[id]
-	if existing != nil &&
-		existing.FileID == fileID &&
-		existing.Audio == audio &&
-		!existing.IsDisposed() {
+	if taskMatchesRequest(existing, id, task.FileID, task.Audio) {
 		existing.UpdateLastActive()
 		s.mu.Unlock()
 
@@ -210,15 +212,25 @@ func (s *Service) getOrAdd(hash string, id string, fileID string, audio int) (*T
 		return existing, nil
 	}
 
-	replaced = existing
+	retired := existing
+	if existing == nil {
+		evictID, ok := s.taskAdmissionLocked(false)
+		if !ok {
+			s.mu.Unlock()
+			task.Dispose()
+			return nil, errProfileBusy
+		}
+		if evictID != "" {
+			retired = s.tasks[evictID]
+			delete(s.tasks, evictID)
+		}
+	}
 	s.tasks[id] = task
-	evicted = s.evictTasksForLimitLocked(id)
 	s.mu.Unlock()
 
-	if replaced != nil {
-		replaced.Dispose()
+	if retired != nil {
+		retired.Dispose()
 	}
-	disposeTasks(evicted)
 
 	return task, nil
 }
@@ -245,6 +257,30 @@ func shouldUseCueTimeline(conf Config, probe ProbeInfo) bool {
 	}
 }
 
+// Admission may replace an idle profile, but only legacy-only playback may
+// evict another legacy viewer under the existing MaxTasks policy.
+func (s *Service) taskAdmissionLocked(protectLegacy bool) (evictID string, ok bool) {
+	limit := s.conf.MaxTasks
+	count := len(s.tasks) + len(s.drainingProfiles)
+	if limit <= 0 || count < limit {
+		return "", true
+	}
+	if count > limit {
+		return "", false
+	}
+	if len(s.drainingProfiles) > 0 {
+		protectLegacy = true
+	}
+	for _, task := range s.tasks {
+		if task != nil && task.Output != nil {
+			protectLegacy = true
+			break
+		}
+	}
+	id, _ := oldestEvictableTask(s.tasks, "", protectLegacy)
+	return id, id != ""
+}
+
 func (s *Service) evictTasksForLimitLocked(protectedID string) []*Task {
 	limit := s.conf.normalized().MaxTasks
 	if limit <= 0 || len(s.tasks) <= limit {
@@ -253,7 +289,7 @@ func (s *Service) evictTasksForLimitLocked(protectedID string) []*Task {
 
 	evicted := make([]*Task, 0, len(s.tasks)-limit)
 	for len(s.tasks) > limit {
-		id, task := oldestEvictableTask(s.tasks, protectedID)
+		id, task := oldestEvictableTask(s.tasks, protectedID, false)
 		if id == "" {
 			break
 		}
@@ -265,14 +301,14 @@ func (s *Service) evictTasksForLimitLocked(protectedID string) []*Task {
 	return evicted
 }
 
-func oldestEvictableTask(tasks map[string]*Task, protectedID string) (string, *Task) {
+func oldestEvictableTask(tasks map[string]*Task, protectedID string, protectLegacy bool) (string, *Task) {
 	var oldestID string
 	var oldestTask *Task
 	var oldestActive time.Time
 	oldestDisposed := false
 
 	for id, task := range tasks {
-		if id == protectedID {
+		if id == protectedID || task != nil && (task.profileActive.Load() || protectLegacy && task.Output == nil && !task.IsDisposed()) {
 			continue
 		}
 		if task == nil {
@@ -370,6 +406,12 @@ func validateProbe(probe ProbeInfo, conf Config) error {
 		return ErrUnsupportedHDRTransfer
 	}
 	transcodeAVI := probe.IsAVIContainer() && conf.TranscodeAVI
+	if probe.IsMP4Container() {
+		if !probe.IsH264() && !probe.IsH265() {
+			return ErrUnsupportedVideo
+		}
+		return nil
+	}
 	if !probe.IsMatroskaContainer() && !transcodeAVI {
 		name := strings.TrimSpace(probe.Container)
 		if name == "" {
@@ -569,7 +611,7 @@ func (s *Service) GetAnyForHash(hash string) *Task {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for id, task := range s.tasks {
-		if HashOfTaskID(id) == hash && task != nil && !task.IsDisposed() {
+		if HashOfTaskID(id) == hash && task != nil && task.Output == nil && !task.IsDisposed() {
 			task.UpdateLastActive()
 			return task
 		}
@@ -597,24 +639,30 @@ func (s *Service) RemoveTorrent(hash string) bool {
 	var removed []*Task
 	for id, task := range s.tasks {
 		if HashOfTaskID(id) == hash {
-			delete(s.tasks, id)
+			s.detachTaskLocked(id, task)
 			if task != nil {
 				removed = append(removed, task)
 			}
 		}
 	}
 	s.mu.Unlock()
-	disposeTasks(removed)
+	for _, task := range removed {
+		s.disposeDetachedTask(task)
+	}
 	return len(removed) > 0
 }
 
 func (s *Service) TryRemove(id string) bool {
-	task, ok := s.detachTask(id, nil)
+	return s.removeExpectedTask(id, nil)
+}
+
+func (s *Service) removeExpectedTask(id string, expected *Task) bool {
+	task, ok := s.detachTask(id, expected)
 	if !ok {
 		return false
 	}
 
-	task.Dispose()
+	s.disposeDetachedTask(task)
 	return true
 }
 
@@ -630,9 +678,28 @@ func (s *Service) detachTask(id string, expected *Task) (*Task, bool) {
 		return nil, false
 	}
 
-	delete(s.tasks, id)
+	s.detachTaskLocked(id, task)
 	s.mu.Unlock()
 	return task, true
+}
+
+func (s *Service) detachTaskLocked(id string, task *Task) {
+	delete(s.tasks, id)
+	if task != nil && task.profileActive.Load() {
+		// Hide the session immediately while retaining both reservations
+		// until the pipeline has stopped outside the service lock.
+		if s.drainingProfiles == nil {
+			s.drainingProfiles = make(map[*Task]struct{})
+		}
+		s.drainingProfiles[task] = struct{}{}
+	}
+}
+
+func (s *Service) disposeDetachedTask(task *Task) {
+	task.Dispose()
+	s.mu.Lock()
+	delete(s.drainingProfiles, task)
+	s.mu.Unlock()
 }
 
 func (s *Service) tryRemoveExpectedInactive(id string, expected *Task, cutoff time.Time) bool {
@@ -646,10 +713,10 @@ func (s *Service) tryRemoveExpectedInactive(id string, expected *Task, cutoff ti
 		s.mu.Unlock()
 		return false
 	}
-	delete(s.tasks, id)
+	s.detachTaskLocked(id, task)
 	s.mu.Unlock()
 
-	task.Dispose()
+	s.disposeDetachedTask(task)
 	return true
 }
 
@@ -676,7 +743,7 @@ func (s *Service) Dispose() {
 }
 
 func (s *Service) cleanupLoop() {
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -727,8 +794,20 @@ func (s *Service) cleanupInactive() {
 	for _, entry := range snapshot {
 		id, task := entry.id, entry.task
 		lastActive := task.LastActive()
+		if task.freezing.Load() {
+			continue
+		}
 		if lastActive.Before(removeCutoff) {
 			s.tryRemoveExpectedInactive(id, task, removeCutoff)
+			continue
+		}
+		if task.Output != nil {
+			if task.profileActive.Load() && lastActive.Before(now.Add(-profileIdle)) && s.isCurrentTask(id, task) && task.freezing.CompareAndSwap(false, true) {
+				go func(t *Task, deadline time.Time) {
+					defer t.freezing.Store(false)
+					t.FreezeIfInactive(deadline)
+				}(task, now.Add(-profileIdle))
+			}
 			continue
 		}
 		if lastActive.Before(freezeCutoff) && s.isCurrentTask(id, task) {
