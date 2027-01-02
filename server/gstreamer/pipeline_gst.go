@@ -441,6 +441,9 @@ func appendUniqueEnvPath(paths []string, path string) []string {
 func (r *gstRunner) createPipelineArgs() string {
 	conf := r.task.Config.normalized()
 	probe := r.task.Probe
+	if q := r.task.Output; q != nil {
+		conf = profileConfig(conf, *q)
+	}
 	gstVersion := effectiveGStreamerVersion(conf)
 
 	var sb strings.Builder
@@ -463,7 +466,9 @@ func (r *gstRunner) createPipelineArgs() string {
 
 	sb.WriteString("d.video_0 ! mq.sink_0 ")
 
-	if videoIsTranscoded(conf, probe) {
+	if r.task.Output != nil {
+		sb.WriteString("mq.src_0 ! " + r.task.profileVideo + "mux.video_0 ")
+	} else if videoIsTranscoded(conf, probe) {
 		r.transcodeToH264(&sb)
 	} else {
 		switch {
@@ -485,7 +490,7 @@ func (r *gstRunner) createPipelineArgs() string {
 		sb.WriteString("d.audio_")
 		sb.WriteString(strconv.Itoa(audioTrack.Index))
 		sb.WriteString(" ! mq.sink_1 mq.src_1 ! ")
-		if audioTrack.IsBrowserAAC() {
+		if r.task.Output == nil && audioTrack.IsBrowserAAC() {
 			sb.WriteString("aacparse ! audio/mpeg,mpegversion=4,stream-format=raw ! mux.audio_0 ")
 		} else {
 			aacChannels := effectiveAACChannels(conf, audioTrack)
@@ -789,10 +794,7 @@ func (r *gstRunner) reusePipeline(seconds float64, accurate bool, waitTimeout ti
 	r.positionSeekSeconds = seconds
 	r.setPosition(seconds)
 
-	flags := gstSeekFlagFlush | gstSeekFlagKeyUnit | gstSeekFlagSnapAfter
-	if accurate {
-		flags |= gstSeekFlagAccurate
-	}
+	flags := videoSeekFlags(r.task.Output != nil, accurate)
 	seekNS := int64(math.Round(seconds * 1_000_000_000))
 	if seekNS < 0 {
 		return 0, errors.New("gstreamer seek position is negative")
@@ -827,6 +829,17 @@ func (r *gstRunner) reusePipeline(seconds float64, accurate bool, waitTimeout ti
 	}
 	r.startBusWatch()
 	return actualSeconds, nil
+}
+
+func videoSeekFlags(profile, accurate bool) int32 {
+	if profile {
+		return gstSeekFlagFlush | gstSeekFlagAccurate
+	}
+	flags := gstSeekFlagFlush | gstSeekFlagKeyUnit | gstSeekFlagSnapAfter
+	if accurate {
+		flags |= gstSeekFlagAccurate
+	}
+	return flags
 }
 
 func sendVideoSeekEvent(pipeline uintptr, flags int32, positionNS int64) error {
@@ -1354,10 +1367,7 @@ func (r *gstRunner) startPipeline(seconds float64) (float64, error) {
 			return 0, err
 		}
 
-		flags := gstSeekFlagFlush | gstSeekFlagKeyUnit | gstSeekFlagSnapAfter
-		if r.task.Cue != nil {
-			flags |= gstSeekFlagAccurate
-		}
+		flags := videoSeekFlags(r.task.Output != nil, r.task.Cue != nil)
 		if err := gstRuntime.popBusError(bus, 0); err != nil {
 			cleanup()
 			return 0, err

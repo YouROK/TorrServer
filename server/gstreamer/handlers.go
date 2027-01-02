@@ -17,6 +17,8 @@ import (
 )
 
 func (s *Service) SetupRoute(route gin.IRouter) {
+	route = route.Group("/", s.profileAccess)
+	route.GET("/gst/:hash/profiles", s.profileList)
 	route.GET("/gst/remove", s.remove)
 	route.GET("/gst/echo", s.echo)
 	route.GET("/gst/:hash/heartbeat", s.heartbeat)
@@ -41,7 +43,7 @@ func (s *Service) remove(c *gin.Context) {
 	}
 
 	// keep the torrent while another viewer still streams it
-	if hash := HashOfTaskID(id); !s.hasTasksForHash(hash) {
+	if hash := HashOfTaskID(id); !strings.Contains(id, "..") && !s.hasTasksForHash(hash) {
 		dropTorrentForGStreamer(hash)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -87,16 +89,41 @@ func (s *Service) master(c *gin.Context) {
 	hash := c.Param("hash")
 	fileID := firstNonEmpty(c.Query("index"), c.Query("id"), c.Query("fileID"))
 	audio := parseQueryInt(c, "audio", 0)
+	seconds := parseQueryInt(c, "seconds", 0)
 
-	task, err := s.GetOrAddSession(hash, c.Query("sid"), fileID, audio)
+	var task *Task
+	var err error
+	if c.Request.URL.Query().Has("profile") {
+		req, e := parseProfileRequest(c, true)
+		if e != nil {
+			profileError(c, e)
+			return
+		}
+		task, err = s.OpenProfile(c.Request.Context(), req, seconds)
+		if err != nil {
+			profileError(c, err)
+			return
+		}
+		audio = task.Audio
+	} else {
+		task, err = s.GetOrAddSession(hash, c.Query("sid"), fileID, audio)
+	}
 	if err != nil {
 		gstSourceFailure(hash, fileID, audio, "master task creation", err)
 		abortWithSourceError(c, err)
 		return
 	}
 
-	seconds := parseQueryInt(c, "seconds", 0)
+	s.serveMaster(c, task, audio, seconds)
+}
+
+func (s *Service) serveMaster(c *gin.Context, task *Task, audio, seconds int) {
 	if err := task.EnsureInit(c.Request.Context(), audio, task.startIndexForSeconds(seconds)); err != nil {
+		if task.Output != nil {
+			s.finishProfileMaster(task, false)
+			profileError(c, err)
+			return
+		}
 		gstTaskFailure(task, "master init", err)
 		abortWithRequestError(c, http.StatusBadGateway, err)
 		return
@@ -106,7 +133,22 @@ func (s *Service) master(c *gin.Context) {
 	task.ensureExternalSubtitles(c.Request.Context())
 
 	playlist := buildVariantPlaylist(task, audio, seconds)
+	if task.Output != nil {
+		err := c.Request.Context().Err()
+		s.finishProfileMaster(task, err == nil)
+		if err != nil {
+			profileError(c, err)
+			return
+		}
+	}
 	c.Data(http.StatusOK, "application/vnd.apple.mpegurl; charset=utf-8", []byte(playlist))
+}
+
+func (s *Service) abortProfilePlayback(c *gin.Context, task *Task, err error) {
+	if task.invalidInit.Load() {
+		s.removeExpectedTask(task.ID, task)
+	}
+	profileError(c, err)
 }
 
 func (s *Service) videoPlaylist(c *gin.Context) {
@@ -165,6 +207,10 @@ func buildVariantPlaylist(task *Task, audio int, seconds int) string {
 		width, height := video.Width, video.Height
 		frameRate := 0.0
 		codecs := task.hlsCodecs()
+		if q := task.Output; q != nil {
+			width, height = q.Width, q.Height
+			frameRate = q.frameRate()
+		}
 		videoRange := strings.ToUpper(video.VideoTransfer)
 		if hasVariant {
 			if variant.Width > 0 {
@@ -219,10 +265,20 @@ func buildVariantPlaylist(task *Task, audio int, seconds int) string {
 		playlist.WriteString(strconv.Itoa(seconds))
 	}
 	playlist.WriteByte('\n')
+	if task.Output != nil {
+		return strings.ReplaceAll(playlist.String(), "/gst/"+taskID+"/", "../"+taskID+"/")
+	}
 	return playlist.String()
 }
 
 func (t *Task) hlsBandwidth() (int64, int64) {
+	if q := t.Output; q != nil {
+		audio := 0
+		if t.Probe.HasAudio() {
+			audio = 160
+		}
+		return int64(q.MaxKbps+audio) * 1000, int64(q.VideoKbps+audio) * 1000
+	}
 	audio := int64(max(t.Config.AACBitrateKbps, 1) * 1000)
 	if track := t.Probe.AudioTrack(t.Audio); effectiveAACChannels(t.Config, track) > 2 {
 		audio *= 2
@@ -246,7 +302,12 @@ func (t *Task) hlsBandwidth() (int64, int64) {
 
 func (t *Task) hlsCodecs() string {
 	videoCodec := ""
-	if videoIsTranscoded(t.Config, t.Probe) {
+	if t.Output != nil {
+		videoCodec = "avc1"
+		if t.Output.Codec == "hevc" {
+			videoCodec = "hvc1"
+		}
+	} else if videoIsTranscoded(t.Config, t.Probe) {
 		videoCodec = "avc1.4d401f"
 	} else {
 		switch {
@@ -339,11 +400,18 @@ func (s *Service) initMP4(c *gin.Context) {
 	audio := parseQueryInt(c, "audio", task.Audio)
 	startIndex := task.startIndexForSeconds(parseQueryInt(c, "seconds", 0))
 	if err := task.EnsureInit(c.Request.Context(), audio, startIndex); err != nil {
+		if task.Output != nil {
+			s.abortProfilePlayback(c, task, err)
+			return
+		}
 		gstTaskFailure(task, "init.mp4 preparation", err)
 		abortWithRequestError(c, http.StatusBadGateway, err)
 		return
 	}
-	if c.Request.Context().Err() != nil {
+	if err := c.Request.Context().Err(); err != nil {
+		if task.Output != nil {
+			s.abortProfilePlayback(c, task, err)
+		}
 		return
 	}
 
@@ -376,6 +444,10 @@ func (s *Service) segment(c *gin.Context) {
 	audio := parseQueryInt(c, "audio", task.Audio)
 	if !task.hasInitMP4() {
 		if err := task.EnsureInit(c.Request.Context(), audio, index); err != nil {
+			if task.Output != nil {
+				s.abortProfilePlayback(c, task, err)
+				return
+			}
 			gstTaskFailure(task, fmt.Sprintf("segment %d init", index), err)
 			abortWithRequestError(c, http.StatusBadGateway, err)
 			return
@@ -389,6 +461,10 @@ func (s *Service) segment(c *gin.Context) {
 		return writeSegment(c, seg)
 	})
 	if err != nil {
+		if task.Output != nil {
+			s.abortProfilePlayback(c, task, err)
+			return
+		}
 		gstTaskFailure(task, fmt.Sprintf("segment %d response", index), err)
 		abortWithRequestError(c, http.StatusBadGateway, err)
 		return
@@ -585,6 +661,10 @@ func startSegmentIndex(seconds int, segmentSeconds int, count int) int {
 }
 
 func abortWithSourceError(c *gin.Context, err error) {
+	if errors.Is(err, errProfileBusy) {
+		profileError(c, err)
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.String(http.StatusGatewayTimeout, err.Error())
 		return

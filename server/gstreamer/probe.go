@@ -27,6 +27,8 @@ var (
 )
 
 type ProbeInfo struct {
+	rangeVerified     bool
+	rangeSource       string
 	DurationNS        int64
 	FileSize          int64
 	Container         string
@@ -35,8 +37,11 @@ type ProbeInfo struct {
 }
 
 type TrackInfo struct {
-	Index   int
-	PadName string
+	PARNum, PARDen int
+	Rotation       int
+	Bitrate        int
+	Index          int
+	PadName        string
 
 	Type     string
 	Codec    string
@@ -220,7 +225,13 @@ func (p ProbeInfo) IsVP9() bool  { return p.VideoCapsName() == "video/x-vp9" }
 func (p ProbeInfo) IsVP8() bool  { return p.VideoCapsName() == "video/x-vp8" }
 
 func probeSource(sourceURL string, conf Config) (ProbeInfo, error) {
-	output, err := runGSTDiscoverer(sourceURL, conf, gstProbeTimeout)
+	return probeSourceContext(context.Background(), sourceURL, conf)
+}
+func probeSourceContext(ctx context.Context, sourceURL string, conf Config) (ProbeInfo, error) {
+	output, err := runGSTDiscovererContext(ctx, sourceURL, conf, gstProbeTimeout)
+	if ctx.Err() != nil {
+		return ProbeInfo{}, ctx.Err()
+	}
 	if strings.TrimSpace(output) == "" {
 		if err != nil {
 			return ProbeInfo{}, err
@@ -239,6 +250,9 @@ func probeSource(sourceURL string, conf Config) (ProbeInfo, error) {
 }
 
 func runGSTDiscoverer(sourceURL string, conf Config, timeout time.Duration) (string, error) {
+	return runGSTDiscovererContext(context.Background(), sourceURL, conf, timeout)
+}
+func runGSTDiscovererContext(parent context.Context, sourceURL string, conf Config, timeout time.Duration) (string, error) {
 	bin, err := gstDiscovererPath(conf)
 	if err != nil {
 		return "", err
@@ -249,7 +263,7 @@ func runGSTDiscoverer(sourceURL string, conf Config, timeout time.Duration) (str
 		timeoutSeconds = 30
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout+3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, timeout+3*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, bin, "-v", "-t", strconv.Itoa(timeoutSeconds), sourceURL)
@@ -518,6 +532,23 @@ func parseDiscovererStreamHeader(line string) *TrackInfo {
 func parseDiscovererTrackLine(track *TrackInfo, line string) {
 	parseVideoMetadata(track, line)
 	switch {
+	case startsWithFold(line, "Pixel aspect ratio:"):
+		track.PARNum, track.PARDen = parseDiscovererRate(valueAfterColon(line))
+	case startsWithFold(line, "Bitrate:"):
+		track.Bitrate = parseIntAfterColon(line)
+	case startsWithFold(line, "image orientation:"):
+		switch strings.ToLower(valueAfterColon(line)) {
+		case "rotate-0", "normal":
+			track.Rotation = 0
+		case "rotate-90":
+			track.Rotation = 90
+		case "rotate-180":
+			track.Rotation = 180
+		case "rotate-270":
+			track.Rotation = 270
+		default:
+			track.Rotation = -1
+		}
 	case startsWithFold(line, "Width:"):
 		track.Width = parseIntAfterColon(line)
 	case startsWithFold(line, "Height:"):

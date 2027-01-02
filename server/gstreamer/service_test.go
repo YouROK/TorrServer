@@ -50,6 +50,21 @@ func newTrackedTask(id string, lastActive time.Time) (*Task, *trackingRunner) {
 	}, runner
 }
 
+func TestLegacyTaskCannotOverbookActiveProfile(t *testing.T) {
+	s := newProfileTestService(t)
+	profile := newTrackedProfileTask(s, "viewer")
+	if _, err := s.registerProfileTask(profile, 0); err != nil {
+		t.Fatal(err)
+	}
+	legacy, _ := newTrackedTask("legacy", time.Now())
+	if _, err := s.registerLegacyTask(legacy); !errors.Is(err, errProfileBusy) {
+		t.Errorf("legacy open with a full shared limit returned %v", err)
+	}
+	if s.Get(legacy.ID) != nil || !legacy.IsDisposed() || s.Get(profile.ID) != profile || !profile.profileActive.Load() {
+		t.Fatal("legacy open disturbed the active profile or exceeded the shared limit")
+	}
+}
+
 func TestTaskLimitOneEvictsExistingTaskForProtectedNewTask(t *testing.T) {
 	now := time.Now().UTC()
 	oldTask, oldRunner := newTrackedTask("old", now.Add(-time.Minute))

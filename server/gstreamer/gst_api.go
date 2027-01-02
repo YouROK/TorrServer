@@ -169,7 +169,7 @@ func (g *gstAPI) bind(gstHandle uintptr, gstAppHandle uintptr, glibHandle uintpt
 }
 
 func (g *gstAPI) init() error {
-	var errPtr uintptr
+	var errPtr unsafe.Pointer
 	if g.gstInitCheck(nil, nil, unsafe.Pointer(&errPtr)) == 0 {
 		msg := g.takeGError(errPtr)
 		if msg == "" {
@@ -196,10 +196,10 @@ func (g *gstAPI) init() error {
 }
 
 func (g *gstAPI) parseLaunch(description string) (uintptr, error) {
-	var errPtr uintptr
+	var errPtr unsafe.Pointer
 	pipeline := g.gstParseLaunch(description, unsafe.Pointer(&errPtr))
 
-	if errPtr != 0 {
+	if errPtr != nil {
 		msg := g.takeGError(errPtr)
 		if pipeline != 0 {
 			g.objectUnref(pipeline)
@@ -445,8 +445,8 @@ func (g *gstAPI) popBusMessage(bus uintptr, timeout time.Duration, messageTypes 
 }
 
 func (g *gstAPI) parseMessageError(msg uintptr) string {
-	var errPtr uintptr
-	var debugPtr uintptr
+	var errPtr unsafe.Pointer
+	var debugPtr unsafe.Pointer
 	g.gstMessageParseError(msg, unsafe.Pointer(&errPtr), unsafe.Pointer(&debugPtr))
 
 	message := g.takeGError(errPtr)
@@ -457,19 +457,26 @@ func (g *gstAPI) parseMessageError(msg uintptr) string {
 			message = debug
 		}
 	}
-	if debugPtr != 0 {
-		g.gFree(debugPtr)
+	if debugPtr != nil {
+		g.gFree(uintptr(debugPtr))
 	}
 	return message
 }
 
-func (g *gstAPI) takeGError(errPtr uintptr) string {
-	if errPtr == 0 {
+// GError contains a GQuark, a gint and a pointer to a NUL-terminated message.
+type glibError struct {
+	domain  uint32
+	code    int32
+	message unsafe.Pointer
+}
+
+func (g *gstAPI) takeGError(errPtr unsafe.Pointer) string {
+	if errPtr == nil {
 		return ""
 	}
-	messagePtr := *(*uintptr)(unsafe.Pointer(errPtr + 8))
+	messagePtr := (*glibError)(errPtr).message
 	message := cString(messagePtr)
-	g.gErrorFree(errPtr)
+	g.gErrorFree(uintptr(errPtr))
 	return message
 }
 
@@ -494,14 +501,14 @@ func alignTo(value uintptr, alignment uintptr) uintptr {
 	return value + alignment - remainder
 }
 
-func cString(ptr uintptr) string {
-	if ptr == 0 {
+func cString(ptr unsafe.Pointer) string {
+	if ptr == nil {
 		return ""
 	}
 
 	var out []byte
 	for offset := uintptr(0); ; offset++ {
-		b := *(*byte)(unsafe.Pointer(ptr + offset))
+		b := *(*byte)(unsafe.Add(ptr, offset))
 		if b == 0 {
 			break
 		}
