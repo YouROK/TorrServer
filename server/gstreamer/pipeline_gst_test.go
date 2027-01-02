@@ -1577,3 +1577,29 @@ func TestPipelineHEVCHDRCapsProbeLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestMP4ProbeAndDemux(t *testing.T) {
+	clearGStreamerRuntimeVersion(t)
+	for _, container := range []string{"video/quicktime, variant=(string)iso", "video/mp4", "ISO MP4/M4A"} {
+		for _, codec := range []string{"video/x-h264", "video/x-h265"} {
+			p := probeFromDiscoverer("container #0: " + container + "\n  video #1: " + codec + "\n  audio #2: audio/mpeg, mpegversion=(int)4")
+			r := newVersionedVideoPipelineRunner(1.28)
+			r.task.Probe = p
+			if err := validateProbe(p, r.task.Config); err != nil {
+				t.Errorf("%s: %v", container, err)
+			}
+			args := r.createPipelineArgs()
+			if !strings.Contains(args, "qtdemux name=d") || strings.Contains(args, "matroskademux") {
+				t.Errorf("wrong demux for %s", container)
+			}
+			if codec == "video/x-h265" && (!strings.Contains(args, "stream-format=hvc1") || strings.Contains(args, "x264enc")) {
+				t.Fatal("expected HEVC passthrough")
+			}
+		}
+	}
+	for _, bad := range []string{"container #0: video/quicktime, variant=(string)apple\n video #1: video/x-h264", "container #0: video/mp4\n audio #1: audio/mpeg", "container #0: video/mp4\n video #1: video/x-vp9"} {
+		if validateProbe(probeFromDiscoverer(bad), Config{}) == nil {
+			t.Errorf("accepted unsupported stream %s", bad)
+		}
+	}
+}

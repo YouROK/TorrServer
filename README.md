@@ -790,7 +790,7 @@ Each Torznab indexer needs:
 
 ## GStreamer
 
-GStreamer adds HLS output for Matroska/WebM torrents and, when enabled, AVI files. Compatible video and AAC audio can be remuxed without quality loss; unsupported streams can be transcoded to H.264/AAC.
+GStreamer adds HLS output for Matroska/WebM, ISO MP4 with H.264 or HEVC, and optionally AVI. Compatible video and AAC audio can be remuxed without quality loss; unsupported streams can be transcoded to H.264/AAC.
 
 ### The `-gst` binary
 

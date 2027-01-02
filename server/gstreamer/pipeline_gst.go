@@ -452,7 +452,9 @@ func (r *gstRunner) createPipelineArgs() string {
 	if gstVersion.atLeast(1, 26) {
 		sb.WriteString("retry-backoff-factor=0.5 retry-backoff-max=10 ")
 	}
-	if probe.IsAVIContainer() {
+	if probe.IsMP4Container() {
+		sb.WriteString(" ! qtdemux name=d ")
+	} else if probe.IsAVIContainer() {
 		sb.WriteString(" ! avidemux name=d ")
 	} else {
 		sb.WriteString(" ! matroskademux name=d ")
