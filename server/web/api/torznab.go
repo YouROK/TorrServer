@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -10,6 +11,9 @@ import (
 	sets "server/settings"
 	"server/torznab"
 )
+
+// TorznabFailedIndexesHeader lists the zero-based positions of failed indexes.
+const TorznabFailedIndexesHeader = "X-Torznab-Failed-Indexes"
 
 // torznabSearch godoc
 //
@@ -25,7 +29,7 @@ import (
 //	@Success		200	{array}	models.TorrentDetails	"Torznab torrent search result(s)"
 //	@Router			/torznab/search [get]
 func torznabSearch(c *gin.Context) {
-	if !sets.BTsets.EnableTorznabSearch {
+	if sets.BTsets == nil || !sets.BTsets.EnableTorznabSearch {
 		c.JSON(http.StatusBadRequest, []string{})
 		return
 	}
@@ -37,11 +41,18 @@ func torznabSearch(c *gin.Context) {
 	}
 
 	query = unescapeQuery(query)
-	list := torznab.Search(query, index)
+	list, failed := torznab.SearchContext(c.Request.Context(), query, index)
+	if len(failed) > 0 {
+		positions := make([]string, len(failed))
+		for i, position := range failed {
+			positions[i] = strconv.Itoa(position)
+		}
+		c.Header(TorznabFailedIndexesHeader, strings.Join(positions, ","))
+	}
 	if list == nil {
 		list = []*models.TorrentDetails{}
 	}
-	c.JSON(200, list)
+	c.JSON(http.StatusOK, list)
 }
 
 type torznabTestReq struct {

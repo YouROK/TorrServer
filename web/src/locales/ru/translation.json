@@ -384,6 +384,8 @@
     "EnableSearchViaTorznab": "Включить поиск через Torznab-индексаторы (например, Jackett, Prowlarr)",
     "EnableTorznabSearch": "Включить поиск Torznab",
     "FailedToAddTorrent": "Не удалось добавить торрент",
+    "IndexerNumber": "источник №{{number}}",
+    "IndexersFailed": "Не удалось выполнить поиск через {{trackers}}.",
     "LabelAll": "Все",
     "LabelDefault": "По умолчанию",
     "LabelManual": "Вручную",
