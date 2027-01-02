@@ -83,9 +83,13 @@ const makeCache = (piecesCount, extra = {}) => ({
   ...extra,
 })
 
+function mountComponent(cache, isMini) {
+  ReactDOM.render(<TorrentCache cache={cache} isMini={isMini} />, container)
+}
+
 const render = (cache, isMini = false) =>
   act(() => {
-    ReactDOM.render(<TorrentCache cache={cache} isMini={isMini} />, container)
+    mountComponent(cache, isMini)
   })
 const canvas = () => container.querySelector('canvas')
 const area = c => c.width * c.height

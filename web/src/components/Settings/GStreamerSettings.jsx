@@ -299,6 +299,34 @@ export default function GStreamerSettings() {
 
       <GstSubsectionLabel>{t('GStreamer.SectionPipeline')}</GstSubsectionLabel>
 
+      {typeof gstreamerSettings.QualityProfiles === 'boolean' && (
+        <FormGroup>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={Boolean(gstreamerSettings.QualityProfiles)}
+                onChange={e => updateField('QualityProfiles', e.target.checked)}
+                color='secondary'
+              />
+            }
+            label={t('Quality.Enable')}
+            labelPlacement='start'
+          />
+          <FormHelperText>{t('Quality.Hint')}</FormHelperText>
+        </FormGroup>
+      )}
+      {gstreamerSettings.QualityProfiles && (
+        <TextField
+          fullWidth
+          type='number'
+          variant='outlined'
+          margin='normal'
+          label={t('Quality.Limit')}
+          value={gstreamerSettings.MaxProfileTasks || 1}
+          inputProps={{ min: 1 }}
+          onChange={e => updateField('MaxProfileTasks', Math.max(1, Math.trunc(Number(e.target.value))))}
+        />
+      )}
       <TextField
         label={t('GStreamer.MaxTasks')}
         type='number'

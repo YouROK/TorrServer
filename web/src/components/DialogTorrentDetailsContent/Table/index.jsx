@@ -2,7 +2,8 @@ import { streamHost } from 'utils/Hosts'
 import isEqual from 'lodash/isEqual'
 import { humanizeSize, detectStandaloneApp, isMacOS, isAppleDevice } from 'utils/Utils'
 import ptt from 'parse-torrent-title'
-import { Button } from '@material-ui/core'
+import { Button, ButtonGroup } from '@material-ui/core'
+import ExpandMore from '@material-ui/icons/ExpandMore'
 import CopyToClipboard from 'react-copy-to-clipboard'
 import { useTranslation } from 'react-i18next'
 import {
@@ -13,6 +14,7 @@ import {
 } from 'utils/GStreamer'
 import { externalLink, useExternalMediaBase } from 'utils/MediaBase'
 
+import QualityMenu from './QualityMenu'
 import VideoPlayer from '../../VideoPlayer'
 import { TableStyle, ShortTableWrapper, ShortTable } from './style'
 
@@ -34,6 +36,38 @@ const Table = memo(
     const { t } = useTranslation()
     const [unsupportedPlayers, setUnsupportedPlayers] = useState({})
     const gstRuntime = useGStreamerRuntime()
+    const [choice, setChoice] = useState(null)
+    const copyActions = (id, path, fullLink, mobile = false) => {
+      const copy = (
+        <CopyToClipboard text={fullLink}>
+          <Button variant='outlined' color='primary' size='small'>
+            {t('CopyLink')}
+          </Button>
+        </CopyToClipboard>
+      )
+      if (!gstRuntime.built_in || !gstRuntime.profiles_enabled || !/\.(mp4|m4v|mkv|mk3d|webm|avi)$/i.test(path))
+        return copy
+      return (
+        <ButtonGroup
+          fullWidth={mobile}
+          style={mobile ? { gridColumn: '1 / -1' } : undefined}
+          color='primary'
+          size='small'
+        >
+          {copy}
+          <Button
+            variant='outlined'
+            color='primary'
+            size='small'
+            aria-haspopup='dialog'
+            onClick={() => setChoice({ id, fullLink })}
+          >
+            {t('Quality.Choose')}
+            <ExpandMore fontSize='small' />
+          </Button>
+        </ButtonGroup>
+      )
+    }
     const mediaBase = useExternalMediaBase()
     const preloadBuffer = fileId => fetch(`${streamHost()}?link=${hash}&index=${fileId}&preload`)
     const getFileLink = (path, id) =>
@@ -170,11 +204,7 @@ const Table = memo(
                             </a>
                           )
                         )}
-                        <CopyToClipboard text={fullLink}>
-                          <Button variant='outlined' color='primary' size='small'>
-                            {t('CopyLink')}
-                          </Button>
-                        </CopyToClipboard>
+                        {copyActions(id, path, fullLink)}
                         {playerSupported && shouldShowOpenLink && (
                           <a style={{ textDecoration: 'none' }} href={link} target='_blank' rel='noreferrer'>
                             <Button style={{ width: '100%' }} variant='outlined' color='primary' size='small'>
@@ -304,17 +334,22 @@ const Table = memo(
                       </a>
                     )}
 
-                    <CopyToClipboard text={fullLink}>
-                      <Button variant='outlined' color='primary' size='small'>
-                        {t('CopyLink')}
-                      </Button>
-                    </CopyToClipboard>
+                    {copyActions(id, path, fullLink, true)}
                   </div>
                 </ShortTable>
               )
             )
           })}
         </ShortTableWrapper>
+        {choice && (
+          <QualityMenu
+            hash={hash}
+            fileID={choice.id}
+            mediaBase={mediaBase}
+            original={choice.fullLink}
+            onClose={() => setChoice(null)}
+          />
+        )}
       </>
     )
   },
