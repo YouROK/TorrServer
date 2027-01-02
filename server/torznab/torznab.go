@@ -2,6 +2,7 @@ package torznab
 
 import (
 	"bufio"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -17,6 +19,11 @@ import (
 	"server/rutor/models"
 	"server/settings"
 	"server/version"
+)
+
+const (
+	searchTimeout        = 6 * time.Second
+	maxConcurrentIndexes = 4
 )
 
 type TorznabAttribute struct {
@@ -47,13 +54,14 @@ type TorznabChannel struct {
 }
 
 type TorznabResponse struct {
-	Channel TorznabChannel `xml:"channel"`
+	XMLName xml.Name        `xml:"rss"`
+	Channel *TorznabChannel `xml:"channel"`
 }
 
 // httpGet performs a GET request with a browser-like User-Agent, because
 // some Torznab indexers (e.g. behind a WAF) return 403 without one.
-func httpGet(u string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+func httpGet(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -117,64 +125,89 @@ func firstRune(r *bufio.Reader) (rune, error) {
 }
 
 func Search(query string, index int) []*models.TorrentDetails {
-	if !settings.BTsets.EnableTorznabSearch || len(settings.BTsets.TorznabUrls) == 0 {
-		return nil
-	}
-
-	var allResults []*models.TorrentDetails
-	if index >= 0 && index < len(settings.BTsets.TorznabUrls) {
-		config := settings.BTsets.TorznabUrls[index]
-		if config.Host != "" && config.Key != "" {
-			return searchOne(
-				config.Host,
-				config.Key,
-				config.Categories,
-				config.CatType,
-				query,
-			)
-		}
-		return nil
-	}
-
-	for _, config := range settings.BTsets.TorznabUrls {
-		if config.Host == "" || config.Key == "" {
-			continue
-		}
-		results := searchOne(
-			config.Host,
-			config.Key,
-			config.Categories,
-			config.CatType,
-			query,
-		)
-		if results != nil {
-			allResults = append(allResults, results...)
-		}
-	}
-	return allResults
+	results, _ := SearchContext(context.Background(), query, index)
+	return results
 }
 
-func searchOne(host, key, categories string, categoryType settings.CategoryType, query string) []*models.TorrentDetails {
-	if !strings.HasSuffix(host, "/") {
-		host += "/"
+// SearchContext searches configured indexes within a shared deadline. It
+// returns results in configuration order and zero-based positions of indexes
+// that failed or could not run before cancellation.
+func SearchContext(ctx context.Context, query string, index int) ([]*models.TorrentDetails, []int) {
+	config := settings.BTsets
+	if config == nil || !config.EnableTorznabSearch {
+		return nil, nil
 	}
 
-	u, err := buildAPIURL(host)
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+
+	indexes := config.TorznabUrls
+	first, end := 0, len(indexes)
+	if index >= 0 && index < len(indexes) {
+		first, end = index, index+1
+	}
+	var selected []int
+	for i := first; i < end; i++ {
+		if indexes[i].Host != "" && indexes[i].Key != "" {
+			selected = append(selected, i)
+		}
+	}
+
+	type indexResult struct {
+		torrents []*models.TorrentDetails
+		ok       bool
+	}
+	outcomes := make([]indexResult, len(selected))
+	slots := make(chan struct{}, maxConcurrentIndexes)
+	var workers sync.WaitGroup
+schedule:
+	for i, selectedIndex := range selected {
+		select {
+		case <-ctx.Done():
+			break schedule
+		case slots <- struct{}{}:
+		}
+		workers.Go(func() {
+			defer func() { <-slots }()
+			if ctx.Err() == nil {
+				torrents, ok := searchOne(ctx, indexes[selectedIndex], query)
+				outcomes[i] = indexResult{torrents: torrents, ok: ok}
+			}
+		})
+	}
+	workers.Wait()
+
+	var results []*models.TorrentDetails
+	var failedIndexes []int
+	for i, outcome := range outcomes {
+		if outcome.ok {
+			results = append(results, outcome.torrents...)
+		} else {
+			failedIndexes = append(failedIndexes, selected[i])
+		}
+	}
+	if len(failedIndexes) > 0 {
+		log.TLogln("Torznab search failed for indexes", failedIndexes)
+	}
+	return results, failedIndexes
+}
+
+func searchOne(ctx context.Context, config settings.TorznabConfig, query string) ([]*models.TorrentDetails, bool) {
+	u, err := buildAPIURL(config.Host)
 	if err != nil {
-		log.TLogln("Error parsing Torznab host:", err)
-		return nil
+		return nil, false
 	}
 
 	q := u.Query()
-	q.Set("apikey", key)
+	q.Set("apikey", config.Key)
 	q.Set("t", "search")
 	q.Set("q", query)
 
-	switch categoryType {
+	switch config.CatType {
 	case settings.CategoryAll:
 	case settings.CategoryManual:
-		if categories != "" {
-			q.Set("cat", categories)
+		if config.Categories != "" {
+			q.Set("cat", config.Categories)
 		}
 	default:
 		q.Set("cat", "5000,2000") // Movies, TV
@@ -182,26 +215,26 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 
 	u.RawQuery = q.Encode()
 
-	resp, err := httpGet(u.String())
+	resp, err := httpGet(ctx, u.String())
 	if err != nil {
-		log.TLogln("Error connecting to Torznab:", err)
-		return nil
+		return nil, false
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.TLogln("Torznab returned status:", resp.Status)
-		return nil
+		return nil, false
 	}
 
 	var torznabResp TorznabResponse
-	if err := decodeXML(resp, &torznabResp); err != nil {
-		log.TLogln("Error decoding Torznab response:", err)
-		return nil
+	if err := decodeXML(resp, &torznabResp); err != nil || torznabResp.Channel == nil {
+		return nil, false
 	}
 
 	var results []*models.TorrentDetails
 	for _, item := range torznabResp.Channel.Items {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		if item.Indexer == "" {
 			item.Indexer = item.Prowlarr
 		}
@@ -242,7 +275,7 @@ func searchOne(host, key, categories string, categoryType settings.CategoryType,
 		results = append(results, detail)
 	}
 
-	return results
+	return results, true
 }
 
 func Test(host, key string) error {
@@ -260,7 +293,7 @@ func Test(host, key string) error {
 	q.Set("t", "caps")
 	u.RawQuery = q.Encode()
 
-	resp, err := httpGet(u.String())
+	resp, err := httpGet(context.Background(), u.String())
 	if err != nil {
 		return err
 	}

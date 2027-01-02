@@ -34,6 +34,8 @@ export default function SearchDialog({ handleClose }) {
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
+  const [failedIndexes, setFailedIndexes] = useState([])
+  const [searchFailed, setSearchFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [successMsg, setSuccessMsg] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -45,6 +47,9 @@ export default function SearchDialog({ handleClose }) {
   const fullScreen = useMediaQuery('@media (max-width:930px)')
   const isMobile = useMediaQuery('(max-width:600px)')
   const ref = useOnStandaloneAppOutsideClick(handleClose)
+  const failedTrackers = failedIndexes
+    .map(index => trackers[index]?.Name?.trim() || t('Torznab.IndexerNumber', { number: index + 1 }))
+    .join(', ')
 
   useEffect(() => {
     axios
@@ -61,24 +66,39 @@ export default function SearchDialog({ handleClose }) {
   }, [])
 
   const handleSearch = async () => {
-    if (!query) return
+    if (!query || loading) return
     setLoading(true)
     setSearched(true)
     setResults([])
+    setFailedIndexes([])
+    setSearchFailed(false)
+    const isRutor = selectedTracker === 'rutor'
     try {
-      let url = torznabSearchHost()
+      const url = isRutor ? searchHost() : torznabSearchHost()
       const params = { query }
 
-      if (selectedTracker === 'rutor') {
-        url = searchHost()
-      } else if (selectedTracker !== -1) {
+      if (!isRutor && selectedTracker !== -1) {
         params.index = selectedTracker
       }
 
-      const { data } = await axios.get(url, { params })
+      const { data, headers } = await axios.get(url, { params })
       setResults(data || [])
-    } catch (error) {
-      setErrorMsg(t('Torznab.SearchFailed'))
+      const failedHeader = headers?.['x-torznab-failed-indexes']
+      if (!isRutor && failedHeader) {
+        setFailedIndexes(
+          failedHeader
+            .split(',')
+            .map(index => index.trim())
+            .filter(index => /^\d+$/.test(index))
+            .map(Number),
+        )
+      }
+    } catch {
+      if (isRutor) {
+        setErrorMsg(t('Torznab.SearchFailed'))
+      } else {
+        setSearchFailed(true)
+      }
     } finally {
       setLoading(false)
     }
@@ -223,6 +243,12 @@ export default function SearchDialog({ handleClose }) {
             </Button>
           </div>
 
+          {(searchFailed || failedTrackers) && (
+            <Typography role='alert' variant='body2' color='error' gutterBottom>
+              {searchFailed ? t('Torznab.SearchFailed') : t('Torznab.IndexersFailed', { trackers: failedTrackers })}
+            </Typography>
+          )}
+
           {searched && results.length > 0 && (
             <div
               style={{
@@ -271,7 +297,7 @@ export default function SearchDialog({ handleClose }) {
           )}
 
           <div style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 200px)' }}>
-            {searched && results.length === 0 && !loading && (
+            {searched && results.length === 0 && !loading && !searchFailed && failedIndexes.length === 0 && (
               <Typography align='center' variant='body1' color='textSecondary'>
                 {t('Torznab.NoResultsFound')}
               </Typography>

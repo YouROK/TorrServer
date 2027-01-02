@@ -384,6 +384,8 @@
     "EnableSearchViaTorznab": "Enable search via Torznab indexers (e.g. Jackett, Prowlarr)",
     "EnableTorznabSearch": "Enable Torznab Search",
     "FailedToAddTorrent": "Failed to add torrent",
+    "IndexerNumber": "indexer #{{number}}",
+    "IndexersFailed": "Torznab search failed on {{trackers}}.",
     "LabelAll": "All",
     "LabelDefault": "Default",
     "LabelManual": "Manual",
