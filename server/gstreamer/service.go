@@ -21,7 +21,7 @@ import (
 
 var (
 	ErrBadSource               = errors.New("bad gstreamer source")
-	ErrUnsupportedContainer    = errors.New("unsupported container; only Matroska/WebM is supported")
+	ErrUnsupportedContainer    = errors.New("unsupported container")
 	ErrUnsupportedVideo        = errors.New("unsupported video codec")
 	ErrUnsupportedHDRTransfer  = errors.New("HDR tone mapping requires a PQ or HLG base layer")
 	ErrProbeUnavailable        = errors.New("gst-discoverer returned no stream info")
@@ -370,6 +370,12 @@ func validateProbe(probe ProbeInfo, conf Config) error {
 		return ErrUnsupportedHDRTransfer
 	}
 	transcodeAVI := probe.IsAVIContainer() && conf.TranscodeAVI
+	if probe.IsMP4Container() {
+		if !probe.IsH264() && !probe.IsH265() {
+			return ErrUnsupportedVideo
+		}
+		return nil
+	}
 	if !probe.IsMatroskaContainer() && !transcodeAVI {
 		name := strings.TrimSpace(probe.Container)
 		if name == "" {

@@ -191,6 +191,23 @@ func (p ProbeInfo) IsMatroskaContainer() bool {
 		strings.Contains(container, "webm")
 }
 
+// QuickTime without an ISO variant may be a MOV with a different codec layout.
+func (p ProbeInfo) IsMP4Container() bool {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(p.Container)), ",")
+	switch parts[0] {
+	case "video/mp4", "iso mp4/m4a", "iso mp4", "mp4":
+		return true
+	case "video/quicktime":
+		for _, field := range parts[1:] {
+			k, v, ok := strings.Cut(strings.TrimSpace(field), "=")
+			if ok && k == "variant" {
+				return strings.TrimPrefix(v, "(string)") == "iso"
+			}
+		}
+	}
+	return p.ContainerCapsName == "video/mp4"
+}
+
 func (p ProbeInfo) IsAVIContainer() bool {
 	container := strings.ToLower(strings.TrimSpace(p.Container + " " + p.ContainerCapsName))
 	return strings.Contains(container, "video/x-msvideo") || strings.Contains(container, "avi")
