@@ -31,11 +31,7 @@ jest.mock('components/VideoPlayer', () => ({ videoSrc, onClose }) => (
 ))
 jest.mock('./style', () => {
   const React = jest.requireActual('react')
-  const Box = React.forwardRef(({ children }, ref) => (
-    <div ref={ref}>
-      {children}
-    </div>
-  ))
+  const Box = React.forwardRef(({ children }, ref) => <div ref={ref}>{children}</div>)
   return {
     TorrentCard: Box,
     TorrentCardButtons: Box,
@@ -80,9 +76,13 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 let container
+function mountComponent(value) {
+  ReactDOM.render(<TorrentCard torrent={value} />, container)
+}
+
 const render = (value = torrent) =>
   act(() => {
-    ReactDOM.render(<TorrentCard torrent={value} />, container)
+    mountComponent(value)
   })
 const click = text =>
   act(() => Simulate.click(Array.from(container.querySelectorAll('button')).find(el => el.textContent === text)))

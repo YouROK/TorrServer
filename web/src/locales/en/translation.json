@@ -1,4 +1,24 @@
 {
+  "Quality": {
+    "Choose": "Quality",
+    "Title": "Copy link",
+    "OriginalHint": "No transcoding · all tracks",
+    "Track": "Track",
+    "Original": "Original",
+    "Manual": "Select and copy the link",
+    "Loading": "Reading video tracks…",
+    "Error": "Could not read video tracks.",
+    "Retry": "Retry",
+    "Empty": "No compatible profiles for this file.",
+    "Copied": "Link copied",
+    "Auth": "Your player must send credentials with every request.",
+    "Https": "HTTPS is required for a protected link.",
+    "Audio": "Audio for transcoding",
+    "Mbps": "Mbps",
+    "Enable": "Offer video quality profiles",
+    "Limit": "Concurrent profile transcodes",
+    "Hint": "Creates an HLS stream for an external player. Transcoding uses server resources."
+  },
   "GoogleCast": {
     "Start": "Google Cast",
     "Disconnect": "Stop casting",

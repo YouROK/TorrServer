@@ -74,6 +74,10 @@ afterEach(() => {
   jest.useRealTimers()
 })
 
+function mountComponent() {
+  ReactDOM.render(<TorrentCard torrent={torrent} />, container)
+}
+
 test.each(['loading', 'failure'])('real Menu keeps keyboard playback available during viewed %s', async state => {
   let rejectHistory
   axios.post.mockReturnValue(
@@ -82,7 +86,7 @@ test.each(['loading', 'failure'])('real Menu keeps keyboard playback available d
     }),
   )
   act(() => {
-    ReactDOM.render(<TorrentCard torrent={torrent} />, container)
+    mountComponent()
   })
   const play = Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Play')
   act(() => {

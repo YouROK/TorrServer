@@ -956,6 +956,11 @@ The shell commands require the GStreamer `bin` directory on `PATH`. For an embed
 3. Open the **GStreamer** tab.
 4. Adjust options and click **Save GStreamer Settings**.
 
+With a server that supports quality profiles, enable **Offer video quality profiles**.
+Open torrent details and select **Quality** beside a video. Choose the audio
+track and click a profile to copy its HLS link. **Copy link** still copies
+the original file with all embedded tracks.
+
 Settings are stored separately from the main BitTorrent settings and take effect for new tasks. Existing tasks keep the configuration with which they were created.
 
 ### `settings.json` block
