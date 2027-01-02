@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"server/torrshash"
@@ -37,7 +38,7 @@ type Torrent struct {
 	muTorrent sync.Mutex
 
 	bt    *BTServer
-	cache *torrstor.Cache
+	cache atomic.Pointer[torrstor.Cache]
 
 	lastTimeSpeed       time.Time
 	DownloadSpeed       float64
@@ -160,8 +161,13 @@ func (t *Torrent) WaitInfo() bool {
 					// torrent was dropped while waiting for info: CloseHash already removed the cache
 					return false
 				}
-				t.cache = cache
-				cache.SetTorrent(torrent)
+				t.muTorrent.Lock()
+				if t.cache.Load() != cache {
+					// Readers can use the cache once its torrent is set.
+					cache.SetTorrent(torrent)
+					t.cache.Store(cache)
+				}
+				t.muTorrent.Unlock()
 			}
 		}
 		return true
@@ -261,8 +267,8 @@ func (t *Torrent) progressEvent() {
 		t.BytesReadUsefulData = st.BytesRead.Int64()
 		t.BytesWrittenData = st.BytesWritten.Int64()
 
-		if t.cache != nil {
-			t.PreloadedBytes = t.cache.GetState().Filled
+		if cache := t.GetCache(); cache != nil {
+			t.PreloadedBytes = cache.GetState().Filled
 		}
 	} else {
 		t.DownloadSpeed = 0
@@ -289,17 +295,18 @@ func (t *Torrent) updateRA() {
 	// 	go t.cache.AdjustRA(adj)
 	// }
 	adj := int64(16 << 20) // 16 MB fixed RA
-	go t.cache.AdjustRA(adj)
+	go t.GetCache().AdjustRA(adj)
 }
 
 func (t *Torrent) expired() bool {
-	if t.cache == nil {
+	cache := t.GetCache()
+	if cache == nil {
 		return false
 	}
 	t.muTorrent.Lock()
 	stat, expiredTime := t.Stat, t.expiredTime
 	t.muTorrent.Unlock()
-	return t.cache.Readers() == 0 && expiredTime.Before(time.Now()) && (stat == state.TorrentWorking || stat == state.TorrentClosed)
+	return cache.Readers() == 0 && expiredTime.Before(time.Now()) && (stat == state.TorrentWorking || stat == state.TorrentClosed)
 }
 
 func (t *Torrent) Files() []*torrent.File {
@@ -331,17 +338,17 @@ func (t *Torrent) NewReader(file *torrent.File) *torrstor.Reader {
 	if t.Stat == state.TorrentClosed {
 		return nil
 	}
-	reader := t.cache.NewReader(file)
+	reader := t.GetCache().NewReader(file)
 	return reader
 }
 
 func (t *Torrent) CloseReader(reader *torrstor.Reader) {
-	t.cache.CloseReader(reader)
+	t.GetCache().CloseReader(reader)
 	t.AddExpiredTime(time.Second * time.Duration(settings.BTsets.TorrentDisconnectTimeout))
 }
 
 func (t *Torrent) GetCache() *torrstor.Cache {
-	return t.cache
+	return t.cache.Load()
 }
 
 func (t *Torrent) drop() {
@@ -362,7 +369,7 @@ func (t *Torrent) Close() bool {
 		t.muTorrent.Unlock()
 		return true
 	}
-	if settings.ReadOnly && t.cache != nil && t.cache.GetUseReaders() > 0 {
+	if cache := t.GetCache(); settings.ReadOnly && cache != nil && cache.GetUseReaders() > 0 {
 		t.muTorrent.Unlock()
 		return false
 	}
@@ -470,8 +477,8 @@ func (t *Torrent) Status() *state.TorrentStatus {
 }
 
 func (t *Torrent) CacheState() *cacheSt.CacheState {
-	if t.Torrent != nil && t.cache != nil {
-		st := t.cache.GetState()
+	if cache := t.GetCache(); t.Torrent != nil && cache != nil {
+		st := cache.GetState()
 		st.Torrent = t.Status()
 		return st
 	}

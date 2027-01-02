@@ -130,6 +130,30 @@ func TestStatusDoesNotReorderTorrentFiles(t *testing.T) {
 	}
 }
 
+func TestCachePublicationConcurrentWithExpiration(t *testing.T) {
+	_, tor := newSeasonTorrent(t)
+	start := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for i := 0; i < 1000; i++ {
+			tor.expired()
+		}
+	}()
+	close(start)
+	for i := 0; i < 100; i++ {
+		if !tor.WaitInfo() {
+			t.Error("torrent lost its known info")
+			break
+		}
+	}
+	<-done
+	if tor.GetCache() == nil {
+		t.Fatal("cache was not published")
+	}
+}
+
 func TestGotInfoDoesNotReopenClosedTorrent(t *testing.T) {
 	_, tor := newSeasonTorrent(t)
 
